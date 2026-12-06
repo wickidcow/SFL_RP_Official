@@ -1,10 +1,80 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import shutil
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+
+
+
+# Explicit, SHA-locked recipe for the owner-reported v4.0.1 rendering defect.
+# It is activated only by the reviewed marker under overrides/, never on a
+# normal no-change build. The marker itself is not part of the resource pack.
+PLAYER_HEAD_REPAIR_MARKER = ".fix-player-head-models-v4.0.1"
+PLAYER_HEAD_REPAIR_HASHES = {
+    "assets/minecraft/items/player_head.json": (
+        "5aed80c543e6028160035f875a44aa1340c9433d6aa9b6da5fdd5e5a70ef6efe",
+        "397f843a7f849c2d3bdc79f5643c817eae853ee3026c2fbae272d7af4454e5a0",
+    ),
+    "sfl_26_1_plus/assets/minecraft/items/player_head.json": (
+        "571dcca2c1c5f1b7e47a4dd26731686cff3570d67c115aadcd7eddd8162da7f0",
+        "ad3e8c947dd5a0bfe558d98b881180cb5df173572e9b1c34d65d67fd447fb61a",
+    ),
+}
+
+
+def repair_player_head_models(root: Path) -> None:
+    """Use each existing custom model instead of the skin-profile renderer."""
+    for relative, (before, after) in PLAYER_HEAD_REPAIR_HASHES.items():
+        path = root / relative
+        original = path.read_bytes()
+        digest = hashlib.sha256(original).hexdigest()
+        if digest == after:
+            continue
+        if digest != before:
+            raise ValueError(f"Unreviewed player-head definition: {relative}")
+
+        document = json.loads(original)
+        count = 0
+        for entry in document["model"]["entries"]:
+            model = entry["model"]
+            if (
+                model.get("type") != "minecraft:special"
+                or model.get("model", {}).get("type") != "minecraft:player_head"
+            ):
+                continue
+            namespace, separator, name = model["base"].partition(":")
+            if not separator or namespace == "minecraft":
+                continue
+
+            # v4.0.1 stores these intended generated/handheld models under
+            # models/item/. Necrotic Skull retains its original cuboid model.
+            candidates = (name, f"item/{name}") if not name.startswith("item/") else (name,)
+            available = [
+                candidate for candidate in candidates
+                if (root / f"assets/{namespace}/models/{candidate}.json").is_file()
+            ]
+            if len(available) != 1:
+                raise ValueError(f"Ambiguous or missing custom head model: {model['base']}")
+            target = root / f"assets/{namespace}/models/{available[0]}.json"
+            target_model = json.loads(target.read_text(encoding="utf-8"))
+            for texture in target_model.get("textures", {}).values():
+                if texture.startswith("#"):
+                    continue
+                texture_namespace, _, texture_name = texture.partition(":")
+                if not (root / f"assets/{texture_namespace}/textures/{texture_name}.png").is_file():
+                    raise ValueError(f"Missing custom head texture: {texture}")
+            entry["model"] = {"type": "minecraft:model", "model": f"{namespace}:{available[0]}"}
+            count += 1
+
+        payload = (json.dumps(document, indent=2, ensure_ascii=True) + "\n").encode("utf-8")
+        if count != 825 or hashlib.sha256(payload).hexdigest() != after:
+            raise ValueError(f"Player-head repair differs from reviewed candidate: {relative}")
+        path.write_bytes(payload)
+        print(f"{relative}: {count} custom player-head models repaired")
 
 
 def safe_member(name: str) -> PurePosixPath:
@@ -72,6 +142,8 @@ def apply_overrides(root: Path, overrides: Path | None, files: list[Path]) -> No
         return
     for source in files:
         rel = source.relative_to(overrides)
+        if rel.as_posix() == PLAYER_HEAD_REPAIR_MARKER:
+            continue
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
@@ -168,6 +240,8 @@ def main() -> int:
         extract_safe(args.base, root)
         apply_deletions(root, deletions)
         apply_overrides(root, args.overrides, overrides)
+        if args.overrides is not None and (args.overrides / PLAYER_HEAD_REPAIR_MARKER).is_file():
+            repair_player_head_models(root)
         apply_pack_icon(root, args.pack_icon)
         write_deterministic_zip(root, args.output)
 
