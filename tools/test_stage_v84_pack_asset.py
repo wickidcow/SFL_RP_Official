@@ -21,6 +21,19 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(stage.MODELS_OUT, stage.sha(b))
         self.assertEqual((a,b), stage.candidate(self.java, self.models))
 
+    def test_exact_synced_yaml_header_and_unchanged_numeric_values(self):
+        from zipfile import ZipFile
+        import io
+        with ZipFile(io.BytesIO(self.models)) as original:
+            old = original.read('item-models.yml')
+        a, b = stage.candidate(self.java, self.models)
+        with ZipFile(io.BytesIO(b)) as updated:
+            new = updated.read('item-models.yml')
+            self.assertEqual(stage.YAML_OUT, stage.sha(new))
+            self.assertEqual(old.splitlines()[5:], new.splitlines()[5:])
+            self.assertEqual(new.count(stage.YAML_PACK_HEADER + stage.JAVA_OUT.encode()), 1)
+            self.assertNotIn(stage.YAML_PACK_HEADER + stage.JAVA_IN.encode(), new)
+
     def test_modified_java_rejected(self):
         with self.assertRaisesRegex(ValueError, 'unreviewed input'):
             stage.candidate(self.java + b'changed', self.models)

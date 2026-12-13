@@ -10,8 +10,10 @@ from pathlib import Path
 JAVA_IN = 'a7cfeb06c4aac8764c34f4db9a522daa5c0a5b111873745c7d967ef00ccbc242'
 MODELS_IN = 'ba74a44352c49cb22bcf6963b8851294522ff4697b1e9755f6703a7573d6801a'
 JAVA_OUT = 'c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21'
-MODELS_OUT = '772655ccc72d78a6ba2ab4dbc02fd03f03e6d5452cb642bb4e94c8128360f91a'
+MODELS_OUT = 'fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4'
 YAML_SHA = 'f1d7d96e4e8fb60247a956b2114c2444dee4fe8f9e5c241ad008ac868f91485c'
+YAML_OUT = 'b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c'
+YAML_PACK_HEADER = b'# Java pack SHA-256: '
 SWORDS = {
     2200237: ('slimefun:slimefun/weapons/blade_of_vampires', 'slimefun:item/slimefun/weapons/blade_of_vampires'),
     2201249: ('extra_gear:swords/gilded_iron_sword', 'extra_gear:item/swords/gilded_iron_sword'),
@@ -77,6 +79,11 @@ def candidate(java, models):
               'custom shaders need separate 26.4 review')
         yaml = yaml_zip.read('item-models.yml')
         check(sha(yaml) == YAML_SHA, 'model map mismatch')
+        original_header = YAML_PACK_HEADER + JAVA_IN.encode()
+        check(yaml.count(original_header) == 1, 'unreviewed Java pack header in model map')
+        updated_yaml = yaml.replace(original_header, YAML_PACK_HEADER + JAVA_OUT.encode(), 1)
+        check(sha(updated_yaml) == YAML_OUT, 'updated model map differs from reviewed bytes')
+        check(yaml.splitlines()[5:] == updated_yaml.splitlines()[5:], 'numeric assignments changed')
         fixes = {}
         for name in LAYERS:
             data = original.read(name)
@@ -100,16 +107,22 @@ def candidate(java, models):
         checks = yaml_zip.read('SHA256SUMS.txt')
         check(checks.count(JAVA_IN.encode()) == 1 and checks.count(YAML_SHA.encode()) == 1,
               'unreviewed companion checksum file')
-        updated_models = rewrite(models, {'SHA256SUMS.txt': checks.replace(JAVA_IN.encode(), sha(updated_java).encode())})
+        check(sha(updated_java) == JAVA_OUT, 'Java pack no longer matches reviewed fixed output')
+        updated_checks = (checks.replace(JAVA_IN.encode(), sha(updated_java).encode())
+                          .replace(YAML_SHA.encode(), sha(updated_yaml).encode()))
+        updated_models = rewrite(models, {'item-models.yml': updated_yaml, 'SHA256SUMS.txt': updated_checks})
         check(sha(updated_java) == JAVA_OUT and sha(updated_models) == MODELS_OUT,
               'output bytes differ from reviewed deterministic candidates')
         with pack(updated_java) as result, pack(updated_models) as companion:
             check(result.namelist() == original.namelist() and
                   {n for n in original.namelist() if original.read(n) != result.read(n)} == set(LAYERS),
                   'unrelated Java resource pack member changed')
-            check(companion.read('item-models.yml') == yaml and
+            check(companion.read('item-models.yml') == updated_yaml and
                   companion.read('README.txt') == yaml_zip.read('README.txt'),
-                  'YAML or owner guide changed')
+                  'YAML did not synchronize or owner guide changed')
+            check(companion.read('SHA256SUMS.txt').decode().splitlines() ==
+                  [YAML_OUT + '  item-models.yml', JAVA_OUT + '  SlimefunLegacyRPv2.zip'],
+                  'companion checksum layout differs')
         return updated_java, updated_models
 
 
