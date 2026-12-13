@@ -1,0 +1,205 @@
+name: Qualify and Publish v84 Reviewed Resource Pack Set
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: "Completed SUCCESS Actions run in THIS repository; exact reviewed artifact v84-reviewed-pack-set"
+        required: true
+        type: string
+      version:
+        description: "New stable official resource-pack version, e.g. 4.0.4 (MUST NOT exist)"
+        required: true
+        default: "4.0.4"
+        type: string
+      java_sha256:
+        description: "Reviewed Java SlimefunLegacyRPv2.zip SHA-256"
+        required: true
+        type: string
+      models_sha256:
+        description: "Reviewed SlimefunRP-item-models-yml.zip SHA-256"
+        required: true
+        type: string
+      geyser_sha256:
+        description: "Reviewed SlimefunLegacyRP_Geyser.zip SHA-256"
+        required: true
+        type: string
+      map_sha256:
+        description: "Exact v84 core item-models.yml SHA-256"
+        required: true
+        type: string
+      publish:
+        description: "Publish only after RIGHTS/client/Bedrock approval references are included and verified"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: v84-reviewed-pack-source-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      EXPECTED_JAVA: ${{ inputs.java_sha256 }}
+      EXPECTED_MODELS: ${{ inputs.models_sha256 }}
+      EXPECTED_GEYSER: ${{ inputs.geyser_sha256 }}
+      EXPECTED_MAP: ${{ inputs.map_sha256 }}
+      PUBLISH: ${{ inputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: true
+
+      - name: Run offline source integrity and publication refusal contracts
+        run: |
+          set -euo pipefail
+          python3 -m unittest tools/test_verify_v84_source_set.py -v
+          python3 -m py_compile tools/verify_v84_source_set.py
+
+      - name: Validate request, source run and never-reuse release tag
+        id: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_RUN_ID" != 0 ]]
+          [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          for value in "$EXPECTED_JAVA" "$EXPECTED_MODELS" "$EXPECTED_GEYSER" "$EXPECTED_MAP"; do
+            [[ "$value" =~ ^[0-9a-f]{64}$ ]]
+          done
+          export RELEASE_VERSION
+          python3 - <<'PY'
+          import os
+          release=tuple(map(int,os.environ['RELEASE_VERSION'].split('.')))
+          if release <= (4,0,3):raise SystemExit('Historical resource-pack version is immutable')
+          PY
+          TAG="v${RELEASE_VERSION}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Refusing to replace an existing published or draft GitHub Release: $TAG" >&2
+            exit 1
+          fi
+          # Exit code 2 specifically means no exact ref; transient auth/network failures fail closed.
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null
+          RESULT=$?
+          set -e
+          if [[ "$RESULT" != 2 ]]; then
+            echo "Exact tag is present or Git remote lookup failed ($RESULT): $TAG" >&2
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}" > "$RUNNER_TEMP/v84-source-run.json"
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "success" and .head_sha == $sha and
+            .head_repository.full_name == $repo and .status == "completed"
+          ' "$RUNNER_TEMP/v84-source-run.json" >/dev/null
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Retrieve exact same-source reviewed ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate
+          gh run download "$CANDIDATE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name v84-reviewed-pack-set --dir candidate
+          python3 - <<'PY'
+          from pathlib import Path
+          allowed={'SlimefunLegacyRPv2.zip','SlimefunRP-item-models-yml.zip',
+                   'SlimefunLegacyRP_Geyser.zip','review-evidence.json'}
+          actual={p.name for p in Path('candidate').iterdir()}
+          if not actual or actual - allowed or not allowed.issuperset(actual):
+              raise SystemExit('Unexpected candidate files or paths')
+          if not allowed - {'review-evidence.json'} <= actual:
+              raise SystemExit('Missing one or more coordinated source files')
+          if not all(p.is_file() and not p.is_symlink() for p in Path('candidate').iterdir()):
+              raise SystemExit('Nonregular candidate file')
+          PY
+          cp candidate/SlimefunLegacyRPv2.zip candidate/SlimefunLegacyRP.zip
+          cmp candidate/SlimefunLegacyRPv2.zip candidate/SlimefunLegacyRP.zip
+
+      - name: Verify ZIP hashes, model identifiers, 26.4 pack format and paired Geyser metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXTRA=()
+          if [[ "$PUBLISH" == true ]]; then EXTRA=(--require-approvals --approval-lock .github/v84-release-approval.json); fi
+          python3 tools/verify_v84_source_set.py \
+            --directory candidate \
+            --java-sha256 "$EXPECTED_JAVA" \
+            --models-sha256 "$EXPECTED_MODELS" \
+            --geyser-sha256 "$EXPECTED_GEYSER" \
+            --map-sha256 "$EXPECTED_MAP" \
+            "${EXTRA[@]}" --json "$RUNNER_TEMP/v84-review.json"
+          cp "$RUNNER_TEMP/v84-review.json" v84-review.json
+
+      - name: Attach structural/source-review receipt without publishing
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-source-review-${{ github.run_id }}
+          path: v84-review.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish FOUR exact source assets as an initially PRIVATE draft, with immutable tag
+        if: ${{ inputs.publish == true }}
+        shell: bash
+        env:
+          TAG: ${{ steps.review.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Do not trust a prior missing-tag precheck as an atomic reservation.
+          # Creating this ref fails if another actor created it meanwhile.
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f "ref=refs/tags/${TAG}" -f "sha=${GITHUB_SHA}" >/dev/null
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('v84-review.json').read_text())
+          with Path('release-notes.md').open('w',encoding='utf-8') as out:
+              out.write('# Slimefun Legacy v4.1.84 — coordinated resource packs\n\n')
+              out.write('Exact v84 Java/resource map/optional Geyser pack review.\n\n')
+              out.write('Minecraft 1.21.11, 26.3 and 26.4 resource format 104 are structurally covered.\n')
+              out.write('Actual client, distribution and Geyser evidence is linked in the approved receipt.\n\n')
+              for name,digest in sorted(r['sha256'].items()):
+                  out.write(f'- {name}: `{digest}`\n')
+              out.write(f"- item-models.yml: `{r['item_models_yml_sha256']}`\n\n")
+              for key,url in sorted(r['review_evidence'].items()):
+                  out.write(f'- {key}: {url}\n')
+              out.write('\nThe legacy SlimefunLegacyRP.zip alias is byte-identical to SlimefunLegacyRPv2.zip.\n')
+          PY
+          gh release create "$TAG" \
+            candidate/SlimefunLegacyRPv2.zip \
+            candidate/SlimefunLegacyRP.zip \
+            candidate/SlimefunRP-item-models-yml.zip \
+            candidate/SlimefunLegacyRP_Geyser.zip \
+            --verify-tag --draft --title "Slimefun Legacy resource pack $TAG" \
+            --notes-file release-notes.md
+          mkdir -p verify-published-draft
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir verify-published-draft
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import json
+          r=json.loads(Path('v84-review.json').read_text())
+          names={'SlimefunLegacyRPv2.zip':r['sha256']['java'],
+                 'SlimefunLegacyRP.zip':r['sha256']['java'],
+                 'SlimefunRP-item-models-yml.zip':r['sha256']['models'],
+                 'SlimefunLegacyRP_Geyser.zip':r['sha256']['geyser']}
+          present={p.name for p in Path('verify-published-draft').iterdir()}
+          if present!=set(names):raise SystemExit('Draft asset roster mismatch')
+          for name,expected in names.items():
+              p=Path('verify-published-draft')/name
+              if hashlib.sha256(p.read_bytes()).hexdigest()!=expected:
+                  raise SystemExit('Draft asset checksum mismatch: '+name)
+          PY
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,tagName --jq '.isDraft == false and .tagName == "'"$TAG"'"' | grep -Fxq true
