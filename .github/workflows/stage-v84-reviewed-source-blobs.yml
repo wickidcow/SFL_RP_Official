@@ -1,0 +1,178 @@
+name: Stage v84 reviewed source ZIPs (no publication)
+
+on:
+  workflow_dispatch:
+    inputs:
+      java_blob:
+        description: "SHA-1 of exact staged SlimefunLegacyRPv2.zip Git blob"
+        required: true
+        type: string
+      models_blob:
+        description: "SHA-1 of exact staged SlimefunRP-item-models-yml.zip Git blob"
+        required: true
+        type: string
+      geyser_blob:
+        description: "SHA-1 of exact staged SlimefunLegacyRP_Geyser.zip Git blob"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  reviewed-source:
+    name: Exact reviewed binary ingress (no release/tag)
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Refuse foreign repository, ref or source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = wickidcow/SFL_RP_Official
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m unittest discover -s tools -p 'test_verify_v84_source_set.py' -v
+      - name: Recover exact reviewed orphan Git blobs and attest binary provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JAVA_BLOB: ${{ inputs.java_blob }}
+          MODELS_BLOB: ${{ inputs.models_blob }}
+          GEYSER_BLOB: ${{ inputs.geyser_blob }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > source-blob-receipt.json
+          import base64, hashlib, io, json, os, re, stat, subprocess, zipfile
+          from pathlib import Path
+
+          REPO = 'wickidcow/SFL_RP_Official'
+          NAMES = {'java': 'SlimefunLegacyRPv2.zip',
+                   'models': 'SlimefunRP-item-models-yml.zip',
+                   'geyser': 'SlimefunLegacyRP_Geyser.zip'}
+          MAX = 16_000_000
+          lock = json.loads(Path('.github/v84-release-approval.json').read_text(encoding='utf-8'))
+          if (lock.get('schema') != 1 or lock.get('release') != '4.1.84'
+                  or lock.get('status') not in ('PENDING_REVIEW', 'APPROVED_FOR_PUBLICATION')
+                  or set(lock.get('asset_sha256', {})) != {'java','models','geyser','map'}):
+              raise SystemExit('Wrong checked-in v84 approval lock')
+          hashes = lock['asset_sha256']
+          if any(not isinstance(v, str) or not re.fullmatch('[a-f0-9]{64}', v)
+                 for v in hashes.values()):
+              raise SystemExit('Malformed checked-in asset SHA256')
+          ids = {key: os.environ[key.upper() + '_BLOB'] for key in NAMES}
+          if len(set(ids.values())) != 3 or any(not re.fullmatch('[a-f0-9]{40}', v)
+                                                   for v in ids.values()):
+              raise SystemExit('Missing, duplicate or malformed Git object ID')
+          directory = Path('candidate')
+          directory.mkdir(exist_ok=False)
+          receipt = {'schema': 1, 'release': '4.1.84',
+                     'source_commit': os.environ['GITHUB_SHA'],
+                     'status': 'UNPUBLISHED_REVIEW_SOURCE', 'objects': {}}
+          for key, blob_id in ids.items():
+              record = json.loads(subprocess.check_output(
+                  ['gh','api',f'repos/{REPO}/git/blobs/{blob_id}'], timeout=120))
+              content = record.get('content')
+              if (record.get('sha') != blob_id or record.get('encoding') != 'base64'
+                      or not isinstance(content, str) or len(content) > 22_000_000):
+                  raise SystemExit(f'Git blob metadata invalid for {key}')
+              raw = base64.b64decode(''.join(content.split()), validate=True)
+              actual_git = hashlib.sha1(
+                  b'blob ' + str(len(raw)).encode() + b'\0' + raw).hexdigest()
+              digest = hashlib.sha256(raw).hexdigest()
+              if (not 0 < len(raw) <= MAX or record.get('size') != len(raw)
+                      or actual_git != blob_id or digest != hashes[key]):
+                  raise SystemExit(f'Binary SHA/length/identity mismatch: {key}')
+              with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                  members = archive.infolist()
+                  if not 0 < len(members) <= 30_000 or sum(x.file_size for x in members) > 64_000_000:
+                      raise SystemExit(f'Unreviewed ZIP size/entry count: {key}')
+                  seen = set()
+                  for member in members:
+                      path = member.filename
+                      canonical = path.casefold()
+                      mode = member.external_attr >> 16
+                      if (canonical in seen or not path or path.startswith('/')
+                              or '\\' in path or any(p in ('', '.', '..') for p in path.rstrip('/').split('/'))
+                              or member.file_size > 32_000_000 or member.flag_bits & 1
+                              or (mode and stat.S_IFMT(mode) not in (0,stat.S_IFREG,stat.S_IFDIR))):
+                          raise SystemExit(f'Unreviewed ZIP member: {key}')
+                      seen.add(canonical)
+                  if archive.testzip() is not None:
+                      raise SystemExit(f'ZIP CRC mismatch: {key}')
+              (directory/NAMES[key]).write_bytes(raw)
+              receipt['objects'][key] = {'git_blob_sha1':blob_id,'sha256':digest,
+                                         'bytes':len(raw)}
+          if lock['status'] == 'APPROVED_FOR_PUBLICATION':
+              evidence = lock.get('evidence')
+              if not isinstance(evidence, dict) or set(evidence) != {
+                  'java_client','geyser_runtime','bedrock_client',
+                  'distribution_rights','official_source'}:
+                  raise SystemExit('Approved lock missing distinct evidence')
+              (directory/'review-evidence.json').write_text(
+                  json.dumps({'schema':1,'release':'4.1.84','evidence':evidence},
+                             indent=2,sort_keys=True)+'\n', encoding='utf-8')
+          elif lock.get('evidence') != {}:
+              raise SystemExit('Pending review cannot carry hidden approval evidence')
+          print(json.dumps(receipt,sort_keys=True,indent=2))
+          PY
+          python3 -m json.tool source-blob-receipt.json > /dev/null
+      - name: Independent official structural review of the three exact archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > candidate-hashes.env
+          import json
+          from pathlib import Path
+          hashes = json.loads(Path('.github/v84-release-approval.json').read_text())['asset_sha256']
+          for key in ('java', 'models', 'geyser', 'map'):
+              print(f'{key.upper()}_SHA256={hashes[key]}')
+          PY
+          source candidate-hashes.env
+          python3 tools/verify_v84_source_set.py \
+            --directory candidate \
+            --java-sha256 "$JAVA_SHA256" \
+            --models-sha256 "$MODELS_SHA256" \
+            --geyser-sha256 "$GEYSER_SHA256" \
+            --map-sha256 "$MAP_SHA256" \
+            --json v84-source-review.json
+          jq -e '.status == "STATIC_ONLY" and .model_assignments == 2596 and .geyser.mappings == 2607' \
+            v84-source-review.json
+          sha256sum candidate/*.zip >> "$GITHUB_STEP_SUMMARY"
+      - name: Refuse unexpected candidate members and premature publication references
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          files = {p.name for p in Path('candidate').iterdir()}
+          required = {'SlimefunLegacyRPv2.zip', 'SlimefunRP-item-models-yml.zip',
+                      'SlimefunLegacyRP_Geyser.zip'}
+          lock = json.loads(Path('.github/v84-release-approval.json').read_text())
+          permitted = required | ({'review-evidence.json'} if lock['status'] == 'APPROVED_FOR_PUBLICATION' else set())
+          if files != permitted or not all(p.is_file() and not p.is_symlink() for p in Path('candidate').iterdir()):
+              raise SystemExit('Unexpected/missing candidate source artifacts')
+          PY
+      - name: Upload exact archive set for the existing manual publisher (NOT a release)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-reviewed-pack-set
+          path: candidate/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Preserve independent staging receipt outside the publisher's allowed asset set
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-source-blob-receipt-${{ github.run_id }}
+          path: |
+            source-blob-receipt.json
+            v84-source-review.json
+            candidate-hashes.env
+          retention-days: 90
+          if-no-files-found: warn
