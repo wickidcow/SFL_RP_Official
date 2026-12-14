@@ -1,0 +1,99 @@
+name: Stage exact v84 chunked reviewed packs (nonpublishing)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'review/v84-pack-blob-ingress.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reviewed-chunk-ingress:
+    name: Reconstruct owner-reviewed exact pack ZIPs and verify static integrity
+    if: github.repository == 'wickidcow/SFL_RP_Official' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Confirm exact repository, ref and source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = wickidcow/SFL_RP_Official
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m unittest discover -s tools -p 'test_assemble_v84_reviewed_pack_blobs.py' -v
+          python3 -O -m unittest discover -s tools -p 'test_assemble_v84_reviewed_pack_blobs.py' -v
+
+      - name: Reconstruct reviewed Java ZIP from 14 exact small Git objects and two unchanged companion ZIPs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/assemble_v84_reviewed_pack_blobs.py \
+            --manifest review/v84-pack-blob-ingress.json \
+            --approval-lock .github/v84-release-approval.json \
+            --output-directory candidate \
+            --receipt source-blob-receipt.json
+          python3 - <<'PY' > "$RUNNER_TEMP/v84-source-pins.env"
+          import json
+          from pathlib import Path
+          pins=json.loads(Path('.github/v84-release-approval.json').read_text())['asset_sha256']
+          for key in ('java','models','geyser','map'):
+              print(f'{key.upper()}_SHA256={pins[key]}')
+          PY
+          source "$RUNNER_TEMP/v84-source-pins.env"
+          python3 tools/verify_v84_source_set.py \
+            --directory candidate \
+            --java-sha256 "$JAVA_SHA256" \
+            --models-sha256 "$MODELS_SHA256" \
+            --geyser-sha256 "$GEYSER_SHA256" \
+            --map-sha256 "$MAP_SHA256" \
+            --json v84-source-review.json
+          jq -e '.status == "STATIC_ONLY" and .model_assignments == 2596 and .geyser.mappings == 2607 and .geyser.atlas_entries == 3051' \
+            v84-source-review.json > /dev/null
+          echo 'Exact source ZIP bytes and reviewed static routes PASS. NOT approved for publication.' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum candidate/*.zip >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Refuse unexpected files or accidental rights-approval claims
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          allowed={'SlimefunLegacyRPv2.zip', 'SlimefunRP-item-models-yml.zip', 'SlimefunLegacyRP_Geyser.zip'}
+          members={p.name for p in Path('candidate').iterdir()}
+          if members != allowed or any(not p.is_file() or p.is_symlink() for p in Path('candidate').iterdir()):
+              raise SystemExit('Unexpected or missing reviewed source ZIP')
+          report=json.loads(Path('source-blob-receipt.json').read_text())
+          if report.get('status') != 'STATIC_ONLY_NOT_APPROVED_FOR_PUBLICATION' or report.get('approved_for_publication') is not False:
+              raise SystemExit('Unexpected publication claim in source receipt')
+          PY
+
+      - name: Upload exact reviewed-pack set for separate approval workflow (NEVER publish)
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-reviewed-pack-set
+          path: candidate/
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Retain independent source reconstruction receipt without release promotion
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v84-chunked-blob-receipt-${{ github.run_id }}
+          path: |
+            source-blob-receipt.json
+            v84-source-review.json
+          retention-days: 90
+          if-no-files-found: warn

@@ -1,0 +1,97 @@
+{
+  "geyser": {
+    "bytes": 1238138,
+    "git_blob_sha1": "ba832b661eef75ce0684459f2bda6890c562a378",
+    "name": "SlimefunLegacyRP_Geyser.zip",
+    "sha256": "0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9"
+  },
+  "java": {
+    "bytes": 10199671,
+    "git_blob_sha1": "6d8023025516e21625efb96a6afe550e3f1ab8db",
+    "name": "SlimefunLegacyRPv2.zip",
+    "parts": [
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "39c7f029da715af793296a8356de4df397628f7e",
+        "sha256": "392778b778c8d585870aff6c694bc094a0a650f30767030f40220d8ea765513e"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "d1e7550cfd888fa9e6982f0015b34edba9f4a99d",
+        "sha256": "9528b6725196b10836b2546ba4c380847d0119b1afd62b63b42fdbeb3223f349"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "94d4ac922317a381d24a6869395104e5def959dc",
+        "sha256": "144df482c3a64085fbc05367b45664aa78debd4f084a628da5646be157c11333"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "9f6d3fe2a59700ad8fb35b098ad3d2e5c34a32dd",
+        "sha256": "a102b9b12cb4b13b533ba66f7c9d7319e4be3d4616efb62adc7b2cce41fdebd6"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "bc3866941cf67fce91840fa1d629032a9c6dc299",
+        "sha256": "5a349b76582ff8ac50daf0d9a4ffbc78c5596bb20983ec2a5f6438a963823ae3"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "15c25e8ebc36da9c55691ccf15ab8c6471d1dbeb",
+        "sha256": "81322cc1c63cc4db706db6eb6d7e81357753cf13f9afd9eaf18144ee707c7f54"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "cab8f6a798799fb5da24d6acc54b0c61894470c1",
+        "sha256": "cdac6b7b9a4228067a838b5abb5486eb3d5b11cded3cdfae40e2b6606879618b"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "7db2ca38571b065039a0c6dc1e065d5394f9f439",
+        "sha256": "65588b4de6f7d7eed7fd06363f49e787d4a1b2456f5d329242723a0f2d485aef"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "a988dd97bed0dfa9d3bd2c9d69069aba68bed3b9",
+        "sha256": "bc6e8d7c743836754680c96f82db09d31ef38a427c64c0a3af4a8b2535aea4d4"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "1bbb5da65d316496e54cb76ad99abc68d42a145a",
+        "sha256": "233ebe5889b0cc43d60213a8929e731e1ed6f6ad70cf4f1d4f997aabd3ddf33d"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "8823a9f7ae6b654e48e1db0830d4f0aefbcaa9ea",
+        "sha256": "5d8c4a219d564016a416b9f6c170044cfe28a118c62f63fc9b20134f6c03d3e7"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "9676364c46c4b10922367d2a2a99b97116e419a8",
+        "sha256": "4386367ccce04c40593c3d7bbb2048a405e9b185c1a2756a8d4c43a0c111f526"
+      },
+      {
+        "bytes": 768000,
+        "git_blob_sha1": "4654987395dfeb91b790edeaa25da4585d2849a9",
+        "sha256": "3cdc65165d336b7a72be37b1fbeb451f67bce9daa1e78820a15f06f596cb85c4"
+      },
+      {
+        "bytes": 215671,
+        "git_blob_sha1": "302479a134d2d9ff8f02f1d94061ea8983afcfac",
+        "sha256": "8bb4d446398dd8e422b29810df9bd93df725a2ffc1fa25e25b320af1393482de"
+      }
+    ],
+    "sha256": "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21"
+  },
+  "map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
+  "models": {
+    "bytes": 21385,
+    "git_blob_sha1": "d0c8aa38eb2ec8a2ee423098b3ce281c058d30ad",
+    "name": "SlimefunRP-item-models-yml.zip",
+    "sha256": "fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4"
+  },
+  "release": "4.1.84",
+  "repository": "wickidcow/SFL_RP_Official",
+  "schema": 1,
+  "status": "STAGING_ONLY_NOT_APPROVED_FOR_PUBLICATION"
+}
