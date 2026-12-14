@@ -88,4 +88,9 @@ tests is never a genuine production approval.
 **Current state:** the owner has approved Java visuals and attested to GPLv3
 rights; exact Bedrock-client, current Geyser runtime/registration and older
 QuickShop/storage data-integrity acceptance remain unproven. No approval lock,
-public release, v84 branch or player data is touched by this review-only work.
+public release, core v84 integration branch or player data is touched by this review-only work.
+
+When the private exact staging ZIP is unavailable, portable evidence and ZIP
+security tests still run; exact-source conversion tests are skipped, rather
+than guessing missing source bytes. Run the full suite on a private trusted
+fixture before promotion.
