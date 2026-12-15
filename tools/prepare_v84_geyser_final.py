@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Review-gated v84 Geyser metadata finalizer. Never publishes or alters source.
+"""Prepare linked v84 model-guide and Geyser metadata for independent review.
 
 This does NOT establish that linked client evidence is genuine. A maintainer must
 inspect every linked record before authoring the approval receipt, and the
@@ -14,9 +14,10 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import tempfile
 import unicodedata
 from urllib.parse import urlsplit
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 SOURCE_SHA = '0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9'
 JAVA_SHA = 'c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21'
@@ -26,6 +27,10 @@ BEDROCK_SHA = '8ba8ab1025f2257dd238115e7136e6adba8364bce6a9c54ee5f4b60fa65d86cb'
 GPL_SHA = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
 SOURCE_COMMIT = '8505e26eb58da56b37c309d5710a1a7c33d2ab69'
 SOURCE_RUN = 49287129461
+MODELS_NAME = 'SlimefunRP-item-models-yml.zip'
+GEYSER_NAME = 'SlimefunLegacyRP_Geyser.zip'
+PENDING_LINE = b'CANDIDATE STATUS: Pending final v84 qualification; not an official release.\n'
+QUALIFIED_LINE = b'RELEASE STATUS: Qualified for v4.1.84.\n'
 EVIDENCE_TOPICS = frozenset(('java_client', 'geyser_runtime', 'bedrock_client', 'distribution_rights', 'official_source'))
 PROVENANCE = 'AUDIT/provenance.json'
 RESTORED = 'AUDIT/RESTORED-MAPPINGS-VERIFICATION.json'
@@ -132,28 +137,45 @@ def source_members(raw: bytes) -> tuple[list, dict]:
     return info, original
 
 
+def model_members(raw: bytes) -> tuple[list, dict]:
+    require(sha256(raw) == MODELS_SHA, 'Staged models ZIP hash differs from official candidate')
+    with safe_zip(raw) as z:
+        entries = z.infolist()
+        require(set(z.namelist()) == {'item-models.yml', 'README.txt', 'SHA256SUMS.txt'},
+                'Unexpected models ZIP layout')
+        original = {i.filename: z.read(i) for i in entries}
+    require(sha256(original['item-models.yml']) == MAP_SHA, 'Model map differs')
+    require(original['SHA256SUMS.txt'].decode('ascii').splitlines() == [
+        MAP_SHA + '  item-models.yml', JAVA_SHA + '  SlimefunLegacyRPv2.zip'],
+        'Model companion checksums differ')
+    guide = original['README.txt']
+    require(guide.endswith(PENDING_LINE) and guide.count(b'CANDIDATE STATUS:') == 1
+            and b'RELEASE STATUS:' not in guide, 'Unexpected operator guide status')
+    return entries, original
+
+
 def approved_receipt(raw: bytes) -> dict:
     record = unique_json(raw)
     require(set(record) == {'schema','release','status','source','review_evidence'}, 'Unexpected receipt fields')
     require(type(record['schema']) is int and record['schema'] == 1 and record['release'] == '4.1.84'
-            and record['status'] == 'APPROVED_FOR_METADATA_FINALIZATION', 'Missing explicit finalization approval')
+            and record['status'] == 'APPROVED_FOR_JOINT_METADATA_FINALIZATION',
+            'Missing explicit approval for model guide and Geyser metadata')
     source = record['source']
-    require(type(source) is dict and source == {
+    require(type(source) is dict and type(source.get('official_staging_run')) is int and source == {
         'staged_geyser_sha256':SOURCE_SHA, 'java_sha256':JAVA_SHA,
         'models_sha256':MODELS_SHA, 'model_map_sha256':MAP_SHA,
         'bedrock_mcpack_sha256':BEDROCK_SHA, 'official_source_commit':SOURCE_COMMIT,
         'official_staging_run':SOURCE_RUN}, 'Evidence refers to another candidate')
     refs = record['review_evidence']
     require(type(refs) is dict and set(refs) == EVIDENCE_TOPICS, 'Missing one or more review topics')
-    require(len(set(refs.values())) == len(refs), 'Each review topic needs distinct evidence')
     for label,ref in refs.items():
         require(type(ref) is str and 0 < len(ref) < 1024, 'Invalid evidence reference: ' + label)
         parsed = urlsplit(ref)
-        require(parsed.scheme == 'https' and parsed.hostname == 'github.com' and
+        require(ref.startswith('https://github.com/') and parsed.netloc == 'github.com' and
                 parsed.path.startswith('/wickidcow/') and len(parsed.path.strip('/').split('/')) >= 4
-                and not parsed.username and not parsed.password and
-                (not parsed.fragment or re.fullmatch(r'issuecomment-[0-9]+', parsed.fragment)),
+                and not any(c.isspace() for c in ref) and '#' not in ref and '?' not in ref,
                 'Expected reviewed public GitHub evidence URL for ' + label)
+    require(len(set(refs.values())) == len(refs), 'Each review topic needs distinct evidence')
     require(refs['official_source'] ==
             'https://github.com/wickidcow/SFL_RP_Official/actions/runs/' + str(SOURCE_RUN),
             'Wrong official staging source evidence')
@@ -192,13 +214,29 @@ This file alone does not prove the actual receiving client's configuration.
 ''').encode('utf-8')
 
 
-def finalize(stage: bytes, evidence: bytes, license_text: bytes) -> tuple[bytes, dict]:
+def finalize(stage: bytes, models: bytes, evidence: bytes, license_text: bytes) -> tuple[bytes, bytes, dict]:
     require(sha256(license_text) == GPL_SHA, 'Wrong reviewed GNU GPLv3 license bytes')
     entries, originals = source_members(stage)
+    model_entries, model_files = model_members(models)
     receipt = approved_receipt(evidence)
+
+    # Only the exact pending footer may change. The checksum list covers the
+    # model YAML and Java pack, both of which retain their original bytes.
+    guide = model_files['README.txt']
+    model_files['README.txt'] = guide.removesuffix(PENDING_LINE) + QUALIFIED_LINE
+    model_out = io.BytesIO()
+    with ZipFile(model_out, 'w') as out:
+        for entry in model_entries:
+            out.writestr(entry, model_files[entry.filename])
+    new_models = model_out.getvalue()
+    with safe_zip(new_models) as z:
+        require({name: z.read(name) for name in z.namelist()} == model_files, 'Model output mismatch')
+    models_digest = sha256(new_models)
+
     final = dict(originals)
     prov = unique_json(final[PROVENANCE]); restored = unique_json(final[RESTORED])
-    prov.update(status='VERIFIED_FOR_PUBLICATION', distribution_rights='CLEARED',
+    prov.update(status='VERIFIED_FOR_PUBLICATION', input_models_zip_sha256=models_digest,
+                distribution_rights='CLEARED',
                 java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client='VERIFIED')
     prov['notes'] = [s for s in prov.get('notes', []) if 'Never distribute this test ZIP' not in s]
     prov['notes'].append('Reviewed runtime/rights records: AUDIT/FINALIZATION-EVIDENCE.json')
@@ -209,6 +247,7 @@ def finalize(stage: bytes, evidence: bytes, license_text: bytes) -> tuple[bytes,
     final[PROVENANCE] = pretty(prov)
     final[RESTORED] = pretty(restored)
     final['AUDIT/FINALIZATION-EVIDENCE.json'] = pretty({**receipt, 'stage_zip_sha256':SOURCE_SHA,
+        'final_models_zip_sha256':models_digest,
         'release_readiness':'FINAL_METADATA_REVIEW_REQUIRED',
         'review_warning':'Evidence URLs are not independently authenticated by this offline tool.'})
     final['README.txt'] = release_readme()
@@ -220,7 +259,7 @@ def finalize(stage: bytes, evidence: bytes, license_text: bytes) -> tuple[bytes,
         for info in entries:
             out.writestr(info, final[info.filename])
         for name in sorted(ADDED):
-            out.writestr(name, final[name], compress_type=ZIP_DEFLATED)
+            out.writestr(ZipInfo(name), final[name], compress_type=ZIP_DEFLATED)
     resulting = rawout.getvalue()
     with safe_zip(resulting) as z:
         observed = {i.filename:z.read(i) for i in z.infolist()}
@@ -230,37 +269,54 @@ def finalize(stage: bytes, evidence: bytes, license_text: bytes) -> tuple[bytes,
             require(final[name] == originals[name], 'Mapped artwork or mapping modified: '+name)
     require(set(final)-set(originals) == ADDED, 'Unexpected output archive additions')
     report = {'schema':1,'status':'METADATA_REVIEW_CANDIDATE_NOT_PUBLISHED',
+              'original_models_sha256':MODELS_SHA,'new_models_sha256':models_digest,
+              'model_map_sha256':MAP_SHA,'modified_model_members':['README.txt'],
               'original_geyser_sha256':SOURCE_SHA,'new_geyser_sha256':sha256(resulting),
               'bedrock_mcpack_sha256':BEDROCK_SHA,'staged_members':len(originals),
               'new_members':len(final),'modified_metadata':sorted(MODIFIED),
               'added_metadata':sorted(ADDED),'preserved_byte_identical_members':len(originals)-len(MODIFIED),
               'human_review_still_required':True,'official_release_created':False}
-    return resulting,report
+    return new_models,resulting,report
 
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--stage',required=True,type=Path)
+    p.add_argument('--models',type=Path,help='Original pinned model companion ZIP, required for output')
     p.add_argument('--evidence',type=Path,help='Explicit public evidence receipt, not private player data')
     p.add_argument('--license',type=Path,help='Exact GNU GPLv3 LICENSE from official source')
-    p.add_argument('--output',type=Path,help='Write new, distinct ZIP after receipt approval')
+    p.add_argument('--output',type=Path,help='New directory for both linked review ZIPs')
     p.add_argument('--confirm-reviewed',action='store_true')
     args=p.parse_args()
     stage=regular(args.stage,limit=ZIP_MAX_BYTES)
     members,original=source_members(stage)
+    models = regular(args.models, limit=ZIP_MAX_BYTES) if args.models else None
     if args.output is None:
+        if models is not None:
+            model_members(models)
         print(json.dumps({'status':'BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE',
                           'stage_sha256':sha256(stage),'bedrock_sha256':sha256(original[MCPACK]),
+                          'models_sha256':sha256(models) if models is not None else None,
                           'mappings':2607,'members':len(members),
                           'required_topics':sorted(EVIDENCE_TOPICS)},indent=2))
         return
-    require(args.confirm_reviewed and args.evidence and args.license,
-            'Explicit evidence, LICENSE and --confirm-reviewed required to create finalization candidate')
-    require(not args.output.exists() and args.output.parent.is_dir() and not args.output.is_symlink(),
-            'Output must be a new file in an existing directory')
-    result,report=finalize(stage,regular(args.evidence,limit=16384),
-                           regular(args.license,limit=100000))
-    with args.output.open('xb') as f:f.write(result)
+    require(args.confirm_reviewed and args.evidence and args.license and models is not None,
+            'Explicit evidence, LICENSE, --models and --confirm-reviewed required for joint output')
+    output = args.output.absolute()
+    require(output.resolve() == output and not output.exists() and output.parent.is_dir(),
+            'Output must be a new directory under an existing real path')
+    new_models, new_geyser, report = finalize(stage, models, regular(args.evidence, limit=16384),
+                                             regular(args.license, limit=100000))
+    # A failed second write must never leave a standalone qualified guide.
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        pair = Path(temp) / 'review'
+        pair.mkdir()
+        for name, data in ((MODELS_NAME, new_models), (GEYSER_NAME, new_geyser)):
+            path = pair / name
+            path.write_bytes(data)
+            require(path.read_bytes() == data, 'Review file differs after writing: ' + name)
+        require(not output.exists() and not output.is_symlink(), 'Output already exists')
+        pair.rename(output)
     print(json.dumps(report,indent=2))
 
 
