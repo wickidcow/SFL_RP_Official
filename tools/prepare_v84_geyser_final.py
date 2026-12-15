@@ -27,6 +27,14 @@ BEDROCK_SHA = '98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f'
 GPL_SHA = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
 SOURCE_COMMIT = 'ae7384f5664d94b5ad023e725defc96ed47f7b56'
 SOURCE_RUN = 49460754253
+OWNER_RECORDS = ('https://github.com/wickidcow/SFL_RP_Official/blob/'
+                 '5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/')
+DEFERRAL_URL = OWNER_RECORDS + 'v84-owner-bedrock-visual-deferral.md'
+RUNTIME_URL = 'https://github.com/wickidcow/SFL_RP_Official/actions/runs/49565619450'
+DEFERRED = 'OWNER_DEFERRED'
+FINAL_MODELS_SHA = '0fc0b458c1bde09d22dbf5f21f5449a524c0c9bd8dad1e308f718466dfdd8107'
+PRESERVED_SHA = '7bc40a54304d7603b8bd2379484e2e033d9590366696f1ad43ed4d432414939e'
+LIMITATION = 'The owner deferred Bedrock client visual testing. In-game rendering remains unverified.'
 MODELS_NAME = 'SlimefunRP-item-models-yml.zip'
 GEYSER_NAME = 'SlimefunLegacyRP_Geyser.zip'
 PENDING_LINE = b'CANDIDATE STATUS: Pending final v84 qualification; not an official release.\n'
@@ -166,7 +174,8 @@ def model_members(raw: bytes) -> tuple[list, dict]:
 
 def approved_receipt(raw: bytes) -> dict:
     record = unique_json(raw)
-    require(set(record) == {'schema','release','status','source','review_evidence'}, 'Unexpected receipt fields')
+    require(set(record) == {'schema','release','status','source','review_evidence','bedrock_client'},
+            'Unexpected receipt fields')
     require(type(record['schema']) is int and record['schema'] == 1 and record['release'] == '4.1.84'
             and record['status'] == 'APPROVED_FOR_JOINT_METADATA_FINALIZATION',
             'Missing explicit approval for model guide and Geyser metadata')
@@ -189,14 +198,27 @@ def approved_receipt(raw: bytes) -> dict:
     require(refs['official_source'] ==
             'https://github.com/wickidcow/SFL_RP_Official/actions/runs/' + str(SOURCE_RUN),
             'Wrong official staging source evidence')
+    state = record['bedrock_client']
+    require(state in ('VERIFIED', DEFERRED), 'Missing Bedrock review decision')
+    require((state == DEFERRED) == (refs['bedrock_client'] == DEFERRAL_URL)
+            and (state == DEFERRED or all('v84-owner-bedrock-visual-deferral.md' not in v for v in refs.values())),
+            'Bedrock decision differs from the exact owner deferral')
+    if state == DEFERRED:
+        require(refs['java_client'] == OWNER_RECORDS + 'v84-owner-java-visual-acceptance.md'
+                and refs['distribution_rights'] == OWNER_RECORDS + 'v84-owner-distribution-attestation.md'
+                and refs['geyser_runtime'] == RUNTIME_URL,
+                'Deferred review requires the exact owner records and an independent runtime run')
     return record
 
 
-def release_readme() -> bytes:
+def release_readme(state) -> bytes:
+    scope = (LIMITATION + '\nGeyser was checked in isolation with no connected clients. Java visual\n'
+             'acceptance was owner-reported without a client build or served ZIP digest.\n\n'
+             if state == DEFERRED else '')
     return ('''SLIMEFUN LEGACY v4.1.84 — OPTIONAL GEYSER/BEDROCK RESOURCE PACK
 
-This release candidate is intended for the Slimefun Legacy v4.1.84
-matching Java model pack. It carries 2,734 custom-item mappings and the exact
+''' + scope + '''Use this optional pack with the matching v4.1.84 Java model pack.
+It carries 2,734 custom-item mappings and the exact
 reviewed SlimefunBedrockRP_1.0.11.mcpack, including historical alias IDs.
 The 127 added armor inventory/guide routes include 36 Supreme routes and
 91 other source-backed registrations. All 2,607 earlier mapping rows and
@@ -227,13 +249,14 @@ equality; unregistered higher values in gaps may inherit a lower mapping.
 Known registered controls and original mapped numbers are recorded in the
 armor audit. They are not a complete 45-addon native runtime census.
 
-Publication metadata and public source/client evidence are recorded in
+The review decisions and their source records are listed in
 AUDIT/FINALIZATION-EVIDENCE.json. Only current provenance and armor-audit
 acceptance metadata, this guide and self-checksums change in finalization.
 The historical 1.0.10 restoration audit remains byte-identical. Original
 static audit limits and registry observations are retained as source evidence;
-later client acceptance is recorded separately in the finalization receipt.
+the finalization receipt records the scope of each review.
 All 2,734 mapping rows and the nested 1.0.11 pack remain byte-identical.
+Thanks to Dexter_4 for helping resolve the player-head rendering issue.
 The included LICENSE.txt is GNU GPL version 3. Original contributor credits
 are preserved in AUDIT/SOURCE-CREDITS.json; complete modifiable sources:
 https://github.com/wickidcow/SFL_RP_Official
@@ -261,15 +284,20 @@ def finalize(stage: bytes, models: bytes, evidence: bytes, license_text: bytes) 
         require({name: z.read(name) for name in z.namelist()} == model_files, 'Model output mismatch')
     models_digest = sha256(new_models)
 
+    state = receipt['bedrock_client']
+    if state == DEFERRED:
+        require(models_digest == FINAL_MODELS_SHA, 'Deferred review requires the exact model guide')
     final = dict(originals)
     prov = unique_json(final[PROVENANCE]); armor = unique_json(final[ARMOR])
     prov.update(status='VERIFIED_FOR_PUBLICATION', input_models_zip_sha256=models_digest,
                 distribution_rights='CLEARED',
-                java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client='VERIFIED')
+                java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client=state)
     prov['notes'] = [s for s in prov.get('notes', []) if 'Never distribute this test ZIP' not in s]
     prov['notes'].append('Reviewed runtime/rights records: AUDIT/FINALIZATION-EVIDENCE.json')
+    if state == DEFERRED:
+        prov['notes'].append(LIMITATION)
     armor.update(status='VERIFIED_FOR_PUBLICATION', distribution_rights='CLEARED',
-                 java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client='VERIFIED',
+                 java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client=state,
                  publication_allowed=True)
     final[PROVENANCE] = pretty(prov)
     final[ARMOR] = pretty(armor)
@@ -277,7 +305,7 @@ def finalize(stage: bytes, models: bytes, evidence: bytes, license_text: bytes) 
         'final_models_zip_sha256':models_digest,
         'release_readiness':'FINAL_METADATA_REVIEW_REQUIRED',
         'review_warning':'Evidence URLs are not independently authenticated by this offline tool.'})
-    final['README.txt'] = release_readme()
+    final['README.txt'] = release_readme(state)
     final['LICENSE.txt'] = license_text
     final['SHA256SUMS.txt'] = ('\n'.join(sha256(data)+'  '+name for name,data in sorted(final.items())
                                           if name != 'SHA256SUMS.txt')+'\n').encode('ascii')
@@ -302,7 +330,7 @@ def finalize(stage: bytes, models: bytes, evidence: bytes, license_text: bytes) 
               'bedrock_mcpack_sha256':BEDROCK_SHA,'staged_members':len(originals),
               'new_members':len(final),'modified_metadata':sorted(MODIFIED),
               'added_metadata':sorted(ADDED),'preserved_byte_identical_members':len(originals)-len(MODIFIED),
-              'human_review_still_required':True,'official_release_created':False}
+              'human_review_still_required':True,'official_release_created':False,'bedrock_client':state}
     return new_models,resulting,report
 
 
@@ -321,7 +349,7 @@ def main():
     if args.output is None:
         if models is not None:
             model_members(models)
-        print(json.dumps({'status':'BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE',
+        print(json.dumps({'status':'READ_ONLY_NO_REVIEW_DECISION',
                           'stage_sha256':sha256(stage),'bedrock_sha256':sha256(original[MCPACK]),
                           'models_sha256':sha256(models) if models is not None else None,
                           'mappings':2734,'armor_routes':127,'atlas_entries':3178,'members':len(members),

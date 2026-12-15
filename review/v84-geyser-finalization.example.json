@@ -2,6 +2,7 @@
   "schema": 1,
   "release": "4.1.84",
   "status": "PENDING_REVIEW",
+  "bedrock_client": "PENDING_REVIEW",
   "source": {
     "staged_geyser_sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69",
     "java_sha256": "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21",

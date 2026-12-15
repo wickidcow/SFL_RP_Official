@@ -17,9 +17,10 @@ from urllib.parse import urlsplit
 import zipfile
 
 if __package__:
-    from . import verify_v84_supreme_armor as armor
+    from . import verify_v84_supreme_armor as armor, prepare_v84_geyser_final as finalizer
 else:
     import verify_v84_supreme_armor as armor
+    import prepare_v84_geyser_final as finalizer
 
 NAMES={
     'java':'SlimefunLegacyRPv2.zip',
@@ -267,6 +268,44 @@ def verify_publication_lock(path, expected, evidence):
     return validate_publication_lock(unique_json(raw),expected,evidence)
 
 
+def verify_decision(z, expected, reviews, provenance):
+    # Require an explicit decision, including for a future actual client pass.
+    name = 'AUDIT/FINALIZATION-EVIDENCE.json'
+    require(name in z.namelist(), 'Missing finalization receipt')
+    receipt = unique_json(z.read(name))
+    require(receipt.get('stage_zip_sha256') == finalizer.SOURCE_SHA and
+            receipt.get('final_models_zip_sha256') == expected['models'] and
+            receipt.get('release_readiness') == 'FINAL_METADATA_REVIEW_REQUIRED',
+            'Wrong finalization receipt inputs')
+    decision = {k:v for k,v in receipt.items() if k not in
+                ('stage_zip_sha256','final_models_zip_sha256','release_readiness','review_warning')}
+    finalizer.approved_receipt(finalizer.pretty(decision))
+    state = decision['bedrock_client']
+    require(reviews == decision['review_evidence'] and state == provenance.get('bedrock_client'),
+            'Bedrock decision or review evidence differs from the receipt')
+    if state == finalizer.DEFERRED:
+        require(expected['java'] == finalizer.JAVA_SHA and expected['map'] == finalizer.MAP_SHA
+                and expected['models'] == finalizer.FINAL_MODELS_SHA
+                and provenance.get('slimefun_mcpack_sha256') == finalizer.BEDROCK_SHA,
+                'Bedrock deferral cannot be used on another pack')
+        # All 26 original non-metadata members, including every mapping, both
+        # historical records and the complete mcpack, must match the owner input.
+        names = set(z.namelist())
+        require((finalizer.MODIFIED | finalizer.ADDED) <= names, 'Incomplete final pack')
+        kept = sorted(names - finalizer.MODIFIED - finalizer.ADDED)
+        checks = ''.join(digest(z.read(n)) + '  ' + n + '\n' for n in kept)
+        require(len(kept) == 26 and digest(checks.encode()) == finalizer.PRESERVED_SHA,
+                'Bedrock deferral does not cover changed pack members')
+        require(z.read('README.txt') == finalizer.release_readme(state)
+                and finalizer.LIMITATION in provenance.get('notes', []),
+                'Missing Bedrock visual limitation')
+    require(digest(z.read('LICENSE.txt')) == finalizer.GPL_SHA, 'Missing reviewed GPL license')
+    checks = ''.join(digest(z.read(n)) + '  ' + n + '\n' for n in sorted(z.namelist())
+                     if n != 'SHA256SUMS.txt')
+    require(z.read('SHA256SUMS.txt') == checks.encode(), 'Final Geyser self-checksums differ')
+    return state
+
+
 def verify(path,expected,require_approvals=False,approval_lock=None):
     require(set(expected)=={'java','models','geyser','map'},'Missing exact input fingerprints')
     for digest_value in expected.values():
@@ -288,7 +327,7 @@ def verify(path,expected,require_approvals=False,approval_lock=None):
             require(provenance.get('status')=='VERIFIED_FOR_PUBLICATION' and
                     provenance.get('distribution_rights')=='CLEARED' and
                     all(provenance.get(topic)=='VERIFIED'
-                        for topic in ('java_client','geyser_runtime','bedrock_client')),
+                        for topic in ('java_client','geyser_runtime')),
                     'Staging-only Geyser is not approved for public distribution')
             armor_audit='AUDIT/ARMOR-ICON-VERIFICATION.json'
             require(armor_audit in z.namelist(), 'Missing current armor acceptance audit')
@@ -300,6 +339,7 @@ def verify(path,expected,require_approvals=False,approval_lock=None):
             require(acceptance.get('mcpack_sha256')==gey['mcpack_sha256'] and
                     acceptance.get('model_map_sha256')==expected['map'],
                     'Current armor acceptance refers to another pack or model map')
+            gey['bedrock_client'] = verify_decision(z, expected, reviews, provenance)
         require(not any('TEST' in name or 'STAGING' in name for name in NAMES.values()),
                 'Unexpected test asset name')
     return {'schema':1,'release':'4.1.84','status':'APPROVAL_CHECKED' if reviews else 'STATIC_ONLY',

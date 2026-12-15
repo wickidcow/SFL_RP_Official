@@ -15,21 +15,25 @@ on:
       java_sha256:
         description: "Reviewed Java SlimefunLegacyRPv2.zip SHA-256"
         required: true
+        default: "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21"
         type: string
       models_sha256:
         description: "Reviewed SlimefunRP-item-models-yml.zip SHA-256"
         required: true
+        default: "0fc0b458c1bde09d22dbf5f21f5449a524c0c9bd8dad1e308f718466dfdd8107"
         type: string
       geyser_sha256:
         description: "Reviewed SlimefunLegacyRP_Geyser.zip SHA-256"
         required: true
+        default: "7415cb935b7079719688797e1e1a0c0f39aac3c6018cd730f3cc8bf52554c3c9"
         type: string
       map_sha256:
         description: "Exact v84 core item-models.yml SHA-256"
         required: true
+        default: "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c"
         type: string
       publish:
-        description: "Publish only after RIGHTS/client/Bedrock approval references are included and verified"
+        description: "Publish only after the exact source, rights, runtime and client review decisions are verified"
         required: true
         type: boolean
         default: false
@@ -44,6 +48,7 @@ concurrency:
 
 jobs:
   verify:
+    if: github.repository == 'wickidcow/SFL_RP_Official' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -71,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]] && [[ "$CANDIDATE_RUN_ID" != 0 ]]
+          [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           for value in "$EXPECTED_JAVA" "$EXPECTED_MODELS" "$EXPECTED_GEYSER" "$EXPECTED_MAP"; do
             [[ "$value" =~ ^[0-9a-f]{64}$ ]]
@@ -99,7 +104,8 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_RUN_ID}" > "$RUNNER_TEMP/v84-source-run.json"
           jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
             .conclusion == "success" and .head_sha == $sha and
-            .head_repository.full_name == $repo and .status == "completed"
+            .head_repository.full_name == $repo and .status == "completed" and
+            .head_branch == "main" and .path == ".github/workflows/stage-v84-chunked-reviewed-pack.yml"
           ' "$RUNNER_TEMP/v84-source-run.json" >/dev/null
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -130,7 +136,9 @@ jobs:
         run: |
           set -euo pipefail
           EXTRA=()
-          if [[ "$PUBLISH" == true ]]; then EXTRA=(--require-approvals --approval-lock .github/v84-release-approval.json); fi
+          if [[ "$PUBLISH" == true ]] || jq -e '.status == "APPROVED_FOR_PUBLICATION"' .github/v84-release-approval.json >/dev/null; then
+            EXTRA=(--require-approvals --approval-lock .github/v84-release-approval.json)
+          fi
           python3 tools/verify_v84_source_set.py \
             --directory candidate \
             --java-sha256 "$EXPECTED_JAVA" \
@@ -155,6 +163,7 @@ jobs:
           TAG: ${{ steps.review.outputs.tag }}
         run: |
           set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" = "$GITHUB_SHA"
           # Do not trust a prior missing-tag precheck as an atomic reservation.
           # Creating this ref fails if another actor created it meanwhile.
           gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
@@ -167,7 +176,15 @@ jobs:
               out.write('# Slimefun Legacy v4.1.84 — coordinated resource packs\n\n')
               out.write('Exact v84 Java/resource map/optional Geyser pack review.\n\n')
               out.write('Minecraft 1.21.11, 26.3 and 26.4 resource format 104 are structurally covered.\n')
-              out.write('Actual client, distribution and Geyser evidence is linked in the approved receipt.\n\n')
+              if r['geyser']['bedrock_client'] == 'OWNER_DEFERRED':
+                  out.write('\n**Optional Geyser pack 1.0.11** — The owner deferred Bedrock client visual testing. '
+                            'In-game rendering remains unverified. The standalone Geyser check used no connected clients. '
+                            'Worn armor, dyes, trims and animation can differ. The four highest-tier Supreme icons use static artwork.\n\n')
+                  out.write('The owner accepted Java visuals on AlbionMC. The client build and served ZIP digest were not recorded.\n\n')
+              out.write('Thanks to Dexter_4 for helping resolve the player-head rendering issue.\n\n')
+              out.write('Back up first. Fresh servers and artwork-only changes need no repair. '
+                        'Networks users should keep players offline and skip live repair during '
+                        '[drawer maintenance](https://github.com/wickidcow/SF_NetworksExp/blob/95cd17f501789accbb220de0167e5bdf90c6aeeb/docs/releases/1.0.71.md#before-updating-drawer-models).\n\n')
               for name,digest in sorted(r['sha256'].items()):
                   out.write(f'- {name}: `{digest}`\n')
               out.write(f"- item-models.yml: `{r['item_models_yml_sha256']}`\n\n")

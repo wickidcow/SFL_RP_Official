@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "release": "4.1.84",
+  "status": "APPROVED_FOR_JOINT_METADATA_FINALIZATION",
+  "bedrock_client": "OWNER_DEFERRED",
+  "source": {
+    "staged_geyser_sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69",
+    "java_sha256": "c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21",
+    "models_sha256": "fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4",
+    "model_map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
+    "bedrock_mcpack_sha256": "98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f",
+    "official_source_commit": "ae7384f5664d94b5ad023e725defc96ed47f7b56",
+    "official_staging_run": 49460754253
+  },
+  "review_evidence": {
+    "java_client": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-java-visual-acceptance.md",
+    "geyser_runtime": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49565619450",
+    "bedrock_client": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-bedrock-visual-deferral.md",
+    "distribution_rights": "https://github.com/wickidcow/SFL_RP_Official/blob/5b5619ad7ad2be2b024c52ea10bd4cceec4f958f/review/evidence/v84-owner-distribution-attestation.md",
+    "official_source": "https://github.com/wickidcow/SFL_RP_Official/actions/runs/49460754253"
+  }
+}

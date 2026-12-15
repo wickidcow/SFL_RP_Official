@@ -1,6 +1,9 @@
 # v4.1.84 model guide and optional Geyser pack finalization
 
-**Review-only engineering tool. Not an authorization to publish.**
+The [reviewed receipt](../review/v84-geyser-finalization.json) and the
+[independent approval lock](../.github/v84-release-approval.json) cover this
+specific pair. Only a successful staging run on the same commit and the
+separate manual publisher may promote it.
 
 ## Why this exists
 
@@ -25,8 +28,8 @@ using its source evidence. This binder does not itself establish run success
 or client acceptance. The ZIP correctly says
 `STAGING_NOT_APPROVED_FOR_PUBLICATION`, `NOT_CLEARED` and `NOT_VERIFIED`.
 The official publisher requires current provenance and armor-audit acceptance
-to agree on `VERIFIED_FOR_PUBLICATION`, cleared distribution rights and all
-three verified client/runtime fields. The current audit must also explicitly
+to agree on `VERIFIED_FOR_PUBLICATION`, distribution rights and the scope
+of each of the three reviews. The current audit must also explicitly
 allow publication and identify the exact nested pack and model map.
 
 The model companion still ends its guide with a pending qualification notice.
@@ -47,41 +50,45 @@ and 3,178 atlas entries pinned in provenance, the 127-route current armor audit,
 the 2,596 item-model IDs, all original self-checksums, exact model ZIP, map,
 guide footer, Java checksum and embedded Bedrock pack's SHA-256. It also pins
 the historical 1.0.10 restoration audit's original bytes. It reports
-`BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE` and writes **nothing**.
+`READ_ONLY_NO_REVIEW_DECISION` and writes **nothing**.
 
-## Before finalization
+## Scope of the review
 
-The maintainer must independently verify and link distinct public redacted
-records for all five topics: `java_client`, `geyser_runtime`, `bedrock_client`,
-`distribution_rights`, `official_source`. The first three require actual
-matching-build AlbionMC and connected-client observations; static atlas checks,
-pre-existing 26.4 alpha runs and generic appearance reports are **not** enough.
-Record the exact server/client versions, core and Geyser JAR SHA-256 values,
-relevant addon JAR fingerprints and tested pack digests in those native records.
-The offline tool validates link structure; the maintainer must check that the
-linked runtime fingerprints match the candidate being released.
-Do not post player, shop, owner, inventory, session, coordinate or server-secret
-information publicly. License attestation must preserve existing contributor
-credits. `official_source` must point to the successful source workflow above.
+- The [Java report](../review/evidence/v84-owner-java-visual-acceptance.md)
+  records the owner's visual acceptance. The client version and served ZIP
+  digest were not recorded. The source hashes identify the release inputs.
+- The [distribution record](../review/evidence/v84-owner-distribution-attestation.md)
+  records the owner's GPLv3 attestation. Preserve the license and existing credits.
+- [Geyser 2.12.2 build 1333](https://github.com/wickidcow/SFL_RP_Official/actions/runs/49565619450)
+  loaded the exact 1.0.11 pack, 2,734 item mappings and 90 custom skulls.
+  The dump counted 2,825 items including the skulls and built-in item.
+  The standalone process stopped cleanly. Its declared Java protocol was 777
+  (26.3). No Java backend, Bedrock client, pack download or rendering was tested.
+- The [owner decision](../review/evidence/v84-owner-bedrock-visual-deferral.md)
+  defers Bedrock visuals only for these exact inputs. The provenance, armor
+  audit, finalization receipt, operator guide and published notes must disclose
+  `OWNER_DEFERRED` or its plain-language meaning. Never report a client pass
+  using this record. Keep worn armor, dye, trim and animation checks open.
+- [Source staging](https://github.com/wickidcow/SFL_RP_Official/actions/runs/49460754253)
+  supplies the three original ZIPs. The final model guide hash is
+  `0fc0b458c1bde09d22dbf5f21f5449a524c0c9bd8dad1e308f718466dfdd8107`.
+  Only its release footer changes. Check all 26 preserved Geyser entries
+  independently of the outer ZIP digest.
 
-Use a private copy of `review/v84-geyser-finalization.example.json`. Record five
-distinct, shareable GitHub links under the wickidcow account without fragments
-or query strings. Leave the original source hashes and staging run intact.
-The tool checks URL structure. A maintainer must verify the linked observations.
+These records make no claims about historical shop transactions, stocks,
+inventories or server performance. Retain separate core and addon checks.
 
-**Keep the status pending until a maintainer has confirmed both the operator
-guide's v4.1.84 qualification and the Geyser metadata.** Only then set the
-private receipt's status to `APPROVED_FOR_JOINT_METADATA_FINALIZATION`. Earlier
-Geyser-only receipts cannot authorize the guide change. The publisher still
-requires its own independent checked-in approval lock.
+Use the original source files for reproduction. The blank example remains
+pending. The five reviewed links and the explicit Bedrock decision must
+match the receipt and the independent approval lock.
 
-### Offline candidate generation — after real client acceptance only
+### Reproduce the reviewed pair
 
 ```bash
 python3 tools/prepare_v84_geyser_final.py \
   --stage SlimefunLegacyRP_Geyser.zip \
   --models SlimefunRP-item-models-yml.zip \
-  --evidence /private/reviewed-v84-geyser-evidence.json \
+  --evidence review/v84-geyser-finalization.json \
   --license LICENSE \
   --output /private/v84-companion-review \
   --confirm-reviewed
@@ -127,8 +134,8 @@ limitations.
 ## Final coordinated source-to-release handoff
 
 1. Independently review the five evidence records and both exact new ZIPs.
-   Verify the model guide, nested mcpack hash and actual head/IE2 client behavior. Check pack
-   precedence, duplicate Geyser item registration and historical items.
+   Verify the guide, nested pack and registration results. Track real Bedrock
+   rendering, pack precedence and historical item appearance separately.
 2. Update the checked-in official source approval lock's **models and Geyser SHA-256**
    values and exact evidence together in one reviewed approval commit. Upload
    those two final companion Git blobs and update their object IDs, sizes and
@@ -151,16 +158,6 @@ limitations.
 6. Keep the standalone Bedrock pack optional. Installation must leave QuickShop
    seller data, world machines and player inventories untouched.
 
-**Current state:** the owner has approved Java visuals and attested to GPLv3
-rights; the checked-in finalization example still says `PENDING_REVIEW` and
-leaves all four client/runtime/rights receipt links empty. The official source
-link identifies the pinned staging run only. Exact Bedrock-client, current
-connected Geyser runtime and older QuickShop/storage data-integrity acceptance
-remain required before a real finalization receipt. An offline native mapping
-reader result is source evidence, not a connected-client observation. This
-tool does not create an approval lock, public release or core integration
-commit, and does not modify player data.
-
 ## Offline tests
 
 Keep the three original ZIPs in one directory. The full suite checks the
@@ -169,8 +166,10 @@ official Java and Geyser validators against both matching and mixed companions.
 ```bash
 export SFL_V84_STAGING_GEYSER=/private/staging/SlimefunLegacyRP_Geyser.zip
 export SFL_V84_PRIVATE_PACK_DIR=/private/staging
-export SFL_V84_PRIVATE_MANIFEST="$PWD/review/v84-pack-blob-ingress.json"
-export SFL_V84_PRIVATE_LOCK="$PWD/.github/v84-release-approval.json"
+export SFL_V84_PRIVATE_MANIFEST="$(mktemp)"
+export SFL_V84_PRIVATE_LOCK="$(mktemp)"
+git show ae7384f5664d94b5ad023e725defc96ed47f7b56:review/v84-pack-blob-ingress.json > "$SFL_V84_PRIVATE_MANIFEST"
+git show ae7384f5664d94b5ad023e725defc96ed47f7b56:.github/v84-release-approval.json > "$SFL_V84_PRIVATE_LOCK"
 python3 -m unittest tools.test_prepare_v84_geyser_final \
   tools.test_assemble_v84_reviewed_pack_blobs tools.test_verify_v84_source_set
 python3 -O -m unittest tools.test_prepare_v84_geyser_final \
@@ -179,7 +178,7 @@ python3 -O -m unittest tools.test_prepare_v84_geyser_final \
 
 Without those ZIPs the corresponding tests skip. Synthetic approved receipts
 and locks exist only in memory or temporary test directories; the checked-in
-example and lock remain pending. Tests verify historical audit preservation,
+example stays pending. Use the original staging lock and manifest above. Tests verify historical audit preservation,
 current pending-acceptance refusal, exact nested bytes, 32 output members,
 matching/mixed companion handling and the independent publication gate in both
 normal and optimized Python. An optional stale historical model companion

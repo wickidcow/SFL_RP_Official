@@ -241,6 +241,7 @@ class ExactPrivateOwnerFixtures(unittest.TestCase):
         # approval, source manifest, or original archive is changed by the test.
         receipt = {
             'schema': 1, 'release': '4.1.84', 'status': 'APPROVED_FOR_JOINT_METADATA_FINALIZATION',
+            'bedrock_client': 'VERIFIED',
             'source': {'staged_geyser_sha256': finalizer.SOURCE_SHA,
                        'java_sha256': finalizer.JAVA_SHA, 'models_sha256': finalizer.MODELS_SHA,
                        'model_map_sha256': finalizer.MAP_SHA, 'bedrock_mcpack_sha256': finalizer.BEDROCK_SHA,

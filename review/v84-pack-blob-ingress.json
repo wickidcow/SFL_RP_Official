@@ -1,9 +1,9 @@
 {
   "geyser": {
-    "bytes": 1284070,
-    "git_blob_sha1": "ed5fe4e3423d243003394ede39e57a3bc93208cd",
+    "bytes": 1297018,
+    "git_blob_sha1": "225c89e2d4b1e00c706596063282533c0b276565",
     "name": "SlimefunLegacyRP_Geyser.zip",
-    "sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69"
+    "sha256": "7415cb935b7079719688797e1e1a0c0f39aac3c6018cd730f3cc8bf52554c3c9"
   },
   "java": {
     "bytes": 10199671,
@@ -85,10 +85,10 @@
   },
   "map_sha256": "b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c",
   "models": {
-    "bytes": 21385,
-    "git_blob_sha1": "d0c8aa38eb2ec8a2ee423098b3ce281c058d30ad",
+    "bytes": 21343,
+    "git_blob_sha1": "84e956306955ccae7af5fa9ef8ad047c0869c57d",
     "name": "SlimefunRP-item-models-yml.zip",
-    "sha256": "fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4"
+    "sha256": "0fc0b458c1bde09d22dbf5f21f5449a524c0c9bd8dad1e308f718466dfdd8107"
   },
   "release": "4.1.84",
   "repository": "wickidcow/SFL_RP_Official",

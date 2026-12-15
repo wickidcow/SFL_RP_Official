@@ -31,6 +31,7 @@ NEEDS_PAIR = unittest.skipUnless(FIXTURES, "Exact Geyser, models and license inp
 def receipt():
     return {
       'schema':1,'release':'4.1.84','status':'APPROVED_FOR_JOINT_METADATA_FINALIZATION',
+      'bedrock_client':'VERIFIED',
       'source':{'staged_geyser_sha256':f.SOURCE_SHA,'java_sha256':f.JAVA_SHA,
                 'models_sha256':f.MODELS_SHA,'model_map_sha256':f.MAP_SHA,
                 'bedrock_mcpack_sha256':f.BEDROCK_SHA,
@@ -41,6 +42,16 @@ def receipt():
         'bedrock_client':'https://github.com/wickidcow/Slimefun-Legacy/issues/3',
         'distribution_rights':'https://github.com/wickidcow/Slimefun-Legacy/issues/4',
         'official_source':'https://github.com/wickidcow/SFL_RP_Official/actions/runs/' + str(f.SOURCE_RUN)}}
+
+
+def deferred_receipt():
+    record = receipt()
+    record['bedrock_client'] = f.DEFERRED
+    record['review_evidence'].update(
+        bedrock_client=f.DEFERRAL_URL, geyser_runtime=f.RUNTIME_URL,
+        java_client=f.OWNER_RECORDS + 'v84-owner-java-visual-acceptance.md',
+        distribution_rights=f.OWNER_RECORDS + 'v84-owner-distribution-attestation.md')
+    return record
 
 
 def replace_geyser_members(raw, replacements):
@@ -80,7 +91,7 @@ class Finalizer(unittest.TestCase):
             output=Path(td)/'review'
             p=subprocess.run([sys.executable,str(Path(f.__file__)),'--stage',str(SOURCE),'--models',str(MODELS)],
                 capture_output=True,text=True,check=True)
-            self.assertEqual(json.loads(p.stdout)['status'],'BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE')
+            self.assertEqual(json.loads(p.stdout)['status'],'READ_ONLY_NO_REVIEW_DECISION')
             self.assertFalse(output.exists())
             self.assertEqual(json.loads(p.stdout)['models_sha256'], f.MODELS_SHA)
             self.assertEqual(json.loads(p.stdout)['mappings'], 2734)
@@ -182,6 +193,64 @@ class Finalizer(unittest.TestCase):
                 candidate = replace_geyser_members(geyser, {f.ARMOR:f.pretty(audit)})
                 with self.subTest(label=label), self.assertRaisesRegex(ValueError, error):
                     verify(candidate)
+
+    def test_visual_deferral_cannot_substitute_for_a_different_review(self):
+        for topic in f.EVIDENCE_TOPICS:
+            record = deferred_receipt()
+            record['review_evidence'][topic] = 'https://github.com/wickidcow/SFL_RP_Official/actions/runs/9'
+            with self.subTest(topic=topic), self.assertRaises(ValueError):
+                f.approved_receipt(f.pretty(record))
+        for state in ('VERIFIED', 'NOT_VERIFIED', None):
+            record = deferred_receipt()
+            record['bedrock_client'] = state
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                f.approved_receipt(f.pretty(record))
+        record = deferred_receipt()
+        del record['bedrock_client']
+        with self.assertRaises(ValueError):
+            f.approved_receipt(f.pretty(record))
+        for field in record['source']:
+            record = deferred_receipt()
+            record['source'][field] = '0' * 64
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                f.approved_receipt(f.pretty(record))
+
+    @NEEDS_PAIR
+    def test_only_reviewed_gameplay_and_honest_disclosure_survive_deferral(self):
+        record = deferred_receipt()
+        models, geyser, report = f.finalize(self.source, self.models, f.pretty(record), self.license)
+        self.assertEqual(report['bedrock_client'], 'OWNER_DEFERRED')
+        self.assertEqual(f.sha256(models), f.FINAL_MODELS_SHA)
+        with f.safe_zip(geyser) as z:
+            files = {n:z.read(n) for n in z.namelist()}
+        self.assertIn(f.LIMITATION.encode(), files['README.txt'])
+        evidence = 'AUDIT/FINALIZATION-EVIDENCE.json'
+        for name in (f.ARMOR, f.PROVENANCE, evidence):
+            self.assertEqual(f.unique_json(files[name])['bedrock_client'], 'OWNER_DEFERRED')
+        for name, data in self.original.items():
+            if name not in f.MODIFIED:
+                self.assertEqual(files[name], data, name)
+        pins = dict(java=f.JAVA_SHA, map=f.MAP_SHA, models=f.FINAL_MODELS_SHA, geyser=f.sha256(geyser))
+
+        def check(candidate):
+            with f.safe_zip(candidate) as z:
+                return official.verify_decision(z, pins, record['review_evidence'],
+                                                f.unique_json(z.read(f.PROVENANCE)))
+
+        self.assertEqual(check(geyser), 'OWNER_DEFERRED')
+        for name in sorted(set(self.original) - f.MODIFIED | {'README.txt', 'LICENSE.txt'}):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check(replace_geyser_members(geyser, {name:files[name] + b' '}))
+        for name in (f.PROVENANCE, evidence):
+            changed = f.unique_json(files[name]) | {'bedrock_client':'VERIFIED'}
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check(replace_geyser_members(geyser, {name:f.pretty(changed)}))
+        for key in ('models', 'java', 'map'):
+            old = pins[key]
+            pins[key] = '0' * 64
+            with self.subTest(pin=key), self.assertRaises(ValueError):
+                check(geyser)
+            pins[key] = old
 
     @NEEDS_PAIR
     def test_repeated_finalization_is_deterministic(self):
