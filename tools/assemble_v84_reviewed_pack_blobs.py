@@ -16,6 +16,11 @@ from pathlib import Path
 import re
 import subprocess
 
+if __package__:
+    from . import verify_v84_source_set as official
+else:
+    import verify_v84_source_set as official
+
 REPOSITORY = 'wickidcow/SFL_RP_Official'
 EXPECTED_NAMES = {
     'java': 'SlimefunLegacyRPv2.zip',
@@ -84,12 +89,21 @@ def validate_source(manifest: dict, lock: dict) -> dict:
             'Source is not pinned to the v84 staging-only contract')
     require(set(lock) == {'schema', 'release', 'status', 'asset_sha256', 'evidence'},
             'Unexpected approval lock keys')
-    require(type(lock['schema']) is int and lock['schema'] == 1 and lock['release'] == '4.1.84'
-            and lock['status'] == 'PENDING_REVIEW' and lock['evidence'] == {},
-            'Source lock is not in the expected pending review state')
+    require(type(lock['schema']) is int and lock['schema'] == 1 and lock['release'] == '4.1.84',
+            'Wrong source lock release')
     pins = lock['asset_sha256']
     require(isinstance(pins, dict) and set(pins) == {'java', 'models', 'geyser', 'map'},
             'Missing source lock digests')
+    require(all(isinstance(value, str) and SHA256_RE.fullmatch(value) is not None
+                for value in pins.values()), 'Invalid source lock digest')
+    if lock['status'] == 'PENDING_REVIEW':
+        require(lock['evidence'] == {}, 'Pending review cannot carry approval evidence')
+    else:
+        # Reading an independently approved lock does not authorize this tool
+        # to publish. It only supplies the exact evidence to the separate gate.
+        evidence = official.validate_evidence({
+            'schema': 1, 'release': '4.1.84', 'evidence': lock['evidence']})
+        official.validate_publication_lock(lock, pins, evidence)
     require(manifest['map_sha256'] == pins['map'], 'Core model-map fingerprint differs')
     for role in ('java', 'models', 'geyser'):
         obj = manifest[role]
@@ -167,6 +181,12 @@ def assemble(manifest: dict, lock: dict, fetch) -> tuple[dict[str, bytes], dict]
                 and git_sha1(raw) == source['git_blob_sha1'],
                 'Companion archive differs from pinned review: ' + role)
         retrieved[names[role]] = raw
+    evidence_bytes = None
+    if lock['status'] == 'APPROVED_FOR_PUBLICATION':
+        evidence_bytes = (json.dumps({
+            'schema': 1, 'release': '4.1.84', 'evidence': lock['evidence']},
+            indent=2, sort_keys=True) + '\n').encode('utf-8')
+        retrieved['review-evidence.json'] = evidence_bytes
     receipt = {
         'schema': 1, 'release': '4.1.84', 'status': 'STATIC_ONLY_NOT_APPROVED_FOR_PUBLICATION',
         'source_repository': REPOSITORY,
@@ -175,6 +195,7 @@ def assemble(manifest: dict, lock: dict, fetch) -> tuple[dict[str, bytes], dict]
                   for role in ('java','models','geyser')},
         'java_part_git_shas': [part['git_blob_sha1'] for part in manifest['java']['parts']],
         'approved_for_publication': False,
+        'review_evidence_sha256': sha256(evidence_bytes) if evidence_bytes is not None else None,
     }
     return retrieved, receipt
 
@@ -196,7 +217,7 @@ def main() -> None:
         (args.output_directory/name).write_bytes(data)
     receipt['source_commit'] = os.environ.get('GITHUB_SHA')
     args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True)+'\n', encoding='utf-8')
-    print('Exact three v84 source ZIPs reconstructed from Git objects; NOT APPROVED for publication.')
+    print('Exact three v84 source ZIPs reconstructed from Git objects; this stage does not publish.')
 
 
 if __name__ == '__main__':

@@ -210,8 +210,8 @@ def matching_geyser(geypack,java,yaml,models,expected_model_count):
                 'pack_uuid':meta['header']['uuid'],'provenance_status':provenance.get('status')}
 
 
-def approve_evidence(path):
-    document=unique_json(regular_file(path))
+def validate_evidence(document):
+    """Validate the shared evidence contract before serializing or publishing."""
     require(document.get('schema')==1 and document.get('release')=='4.1.84',
             'Wrong v84 review evidence schema')
     evidence=document.get('evidence')
@@ -227,6 +227,24 @@ def approve_evidence(path):
     return evidence
 
 
+def approve_evidence(path):
+    return validate_evidence(unique_json(regular_file(path)))
+
+
+def validate_publication_lock(record, expected, evidence):
+    """Validate a parsed checked-in lock without manufacturing its approval."""
+    require(isinstance(record,dict) and set(record)=={
+        'schema','release','status','asset_sha256','evidence'}, 'Unexpected approval lock fields')
+    require(type(record['schema']) is int and record['schema']==1
+            and record['release']=='4.1.84', 'Wrong approval lock release')
+    require(record['status']=='APPROVED_FOR_PUBLICATION',
+            'v84 publication has not been explicitly approved')
+    require(record['asset_sha256']==expected, 'Approved asset digests differ from candidate')
+    require(record['evidence']==evidence, 'Approved evidence differs from artifact')
+    require(len(set(evidence.values()))==len(evidence), 'Review topics require distinct approval records')
+    return record
+
+
 def verify_publication_lock(path, expected, evidence):
     """Require checked-in, explicitly reviewed release approval for the exact bytes.
 
@@ -238,17 +256,7 @@ def verify_publication_lock(path, expected, evidence):
     require(path is not None, 'Publication requires a checked-in approval lock')
     raw=regular_file(path)
     require(len(raw)<16384, 'Oversized approval lock')
-    record=unique_json(raw)
-    require(isinstance(record,dict) and set(record)=={
-        'schema','release','status','asset_sha256','evidence'}, 'Unexpected approval lock fields')
-    require(type(record['schema']) is int and record['schema']==1
-            and record['release']=='4.1.84', 'Wrong approval lock release')
-    require(record['status']=='APPROVED_FOR_PUBLICATION',
-            'v84 publication has not been explicitly approved')
-    require(record['asset_sha256']==expected, 'Approved asset digests differ from candidate')
-    require(record['evidence']==evidence, 'Approved evidence differs from artifact')
-    require(len(set(evidence.values()))==len(evidence), 'Review topics require distinct approval records')
-    return record
+    return validate_publication_lock(unique_json(raw),expected,evidence)
 
 
 def verify(path,expected,require_approvals=False,approval_lock=None):

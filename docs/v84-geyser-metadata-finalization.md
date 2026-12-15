@@ -37,6 +37,10 @@ records for all five topics: `java_client`, `geyser_runtime`, `bedrock_client`,
 `distribution_rights`, `official_source`. The first three require actual
 matching-build AlbionMC and connected-client observations; static atlas checks,
 pre-existing 26.4 alpha runs and generic appearance reports are **not** enough.
+Record the exact server/client versions, core and Geyser JAR SHA-256 values,
+relevant addon JAR fingerprints and tested pack digests in those native records.
+The offline tool validates link structure; the maintainer must check that the
+linked runtime fingerprints match the candidate being released.
 Do not post player, shop, owner, inventory, session, coordinate or server-secret
 information publicly. License attestation must preserve existing contributor
 credits. `official_source` must point to the successful source workflow above.
@@ -82,12 +86,18 @@ tests is never a genuine production approval.
    Verify the model guide, nested mcpack hash and actual head/IE2 client behavior. Check pack
    precedence, duplicate Geyser item registration and historical items.
 2. Update the checked-in official source approval lock's **models and Geyser SHA-256**
-   values and exact evidence together in one reviewed approval commit. Preserve
-   the Java ZIP and core `item-models.yml` source bytes.
+   values and exact evidence together in one reviewed approval commit. Upload
+   those two final companion Git blobs and update their object IDs, sizes and
+   digests in `review/v84-pack-blob-ingress.json` in the same commit. Preserve
+   the original Java chunk descriptors, Java ZIP and core `item-models.yml` bytes.
 3. Obtain a **new successful same-source** `v84-reviewed-pack-set` Actions run,
    containing the original Java ZIP, both reviewed companions and the matching
    `review-evidence.json`. The original chunked staging job accepts only the
-   pending lock and excludes that file. Use the approved source staging path.
+   checked-in lock. When pending, it emits only the three original ZIPs. When
+   explicitly approved, it also copies the exact five evidence links from that
+   lock and runs the independent publication verifier before uploading. The
+   job remains read-only and cannot publish. Preserve the existing 14 Java
+   chunks; the complete Java Git object is not present in the source repository.
 4. Review the newly published **stable official four-asset pack** (including
    the existing download alias). Record actual tag, source commit, release ID,
    four distinct asset IDs, size and digests. Do not mutate old published assets.

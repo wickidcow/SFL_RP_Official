@@ -32,7 +32,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_assemble_v84_reviewed_pack_blobs.py' -v
           python3 -O -m unittest discover -s tools -p 'test_assemble_v84_reviewed_pack_blobs.py' -v
 
-      - name: Reconstruct reviewed Java ZIP from 14 exact small Git objects and two unchanged companion ZIPs
+      - name: Reconstruct reviewed Java ZIP from 14 exact small Git objects and two pinned companion ZIPs
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,37 +46,56 @@ jobs:
           python3 - <<'PY' > "$RUNNER_TEMP/v84-source-pins.env"
           import json
           from pathlib import Path
-          pins=json.loads(Path('.github/v84-release-approval.json').read_text())['asset_sha256']
+          lock=json.loads(Path('.github/v84-release-approval.json').read_text())
+          pins=lock['asset_sha256']
           for key in ('java','models','geyser','map'):
               print(f'{key.upper()}_SHA256={pins[key]}')
+          print('REQUIRE_APPROVALS=' + ('true' if lock['status'] == 'APPROVED_FOR_PUBLICATION' else 'false'))
           PY
           source "$RUNNER_TEMP/v84-source-pins.env"
+          EXTRA=()
+          if [[ "$REQUIRE_APPROVALS" == true ]]; then
+            EXTRA=(--require-approvals --approval-lock .github/v84-release-approval.json)
+          fi
           python3 tools/verify_v84_source_set.py \
             --directory candidate \
             --java-sha256 "$JAVA_SHA256" \
             --models-sha256 "$MODELS_SHA256" \
             --geyser-sha256 "$GEYSER_SHA256" \
-            --map-sha256 "$MAP_SHA256" \
+            --map-sha256 "$MAP_SHA256" "${EXTRA[@]}" \
             --json v84-source-review.json
-          jq -e '.status == "STATIC_ONLY" and .model_assignments == 2596 and .geyser.mappings == 2607 and .geyser.atlas_entries == 3051' \
+          REVIEW_STATUS=STATIC_ONLY
+          if [[ "$REQUIRE_APPROVALS" == true ]]; then REVIEW_STATUS=APPROVAL_CHECKED; fi
+          jq -e --arg status "$REVIEW_STATUS" '.status == $status and .model_assignments == 2596 and .geyser.mappings == 2607 and .geyser.atlas_entries == 3051' \
             v84-source-review.json > /dev/null
-          echo 'Exact source ZIP bytes and reviewed static routes PASS. NOT approved for publication.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Exact source ZIPs PASS ($REVIEW_STATUS). This read-only staging job never creates a release or tag." >> "$GITHUB_STEP_SUMMARY"
           sha256sum candidate/*.zip >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Refuse unexpected files or accidental rights-approval claims
+      - name: Refuse unexpected files or evidence different from the checked-in lock
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json
+          import hashlib, json
           from pathlib import Path
           allowed={'SlimefunLegacyRPv2.zip', 'SlimefunRP-item-models-yml.zip', 'SlimefunLegacyRP_Geyser.zip'}
+          lock=json.loads(Path('.github/v84-release-approval.json').read_text())
+          approved=lock['status'] == 'APPROVED_FOR_PUBLICATION'
+          if approved:
+              allowed.add('review-evidence.json')
           members={p.name for p in Path('candidate').iterdir()}
           if members != allowed or any(not p.is_file() or p.is_symlink() for p in Path('candidate').iterdir()):
               raise SystemExit('Unexpected or missing reviewed source ZIP')
           report=json.loads(Path('source-blob-receipt.json').read_text())
           if report.get('status') != 'STATIC_ONLY_NOT_APPROVED_FOR_PUBLICATION' or report.get('approved_for_publication') is not False:
               raise SystemExit('Unexpected publication claim in source receipt')
+          if approved:
+              raw=Path('candidate/review-evidence.json').read_bytes()
+              expected={'schema':1, 'release':'4.1.84', 'evidence':lock['evidence']}
+              if json.loads(raw) != expected or hashlib.sha256(raw).hexdigest() != report.get('review_evidence_sha256'):
+                  raise SystemExit('Source evidence differs from the independent checked-in approval')
+          elif lock['status'] != 'PENDING_REVIEW' or lock['evidence'] != {} or report.get('review_evidence_sha256') is not None:
+              raise SystemExit('Pending source cannot carry approval evidence')
           PY
 
       - name: Upload exact reviewed-pack set for separate approval workflow (NEVER publish)

@@ -1,9 +1,11 @@
 """Fail-closed v84 chunk-ingress contracts; no network or Minecraft data writes."""
 import base64
+import copy
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -34,6 +36,12 @@ def fixtures():
     return manifest,lock,blob_data,java
 
 
+def synthetic_evidence():
+    """Parser fixtures only; these URLs are not production acceptance records."""
+    return {key: 'https://github.com/wickidcow/SFL_RP_Official/issues/' + str(i)
+            for i, key in enumerate(sorted(a.official.REVIEW_KEYS), start=1)}
+
+
 class IngressContracts(unittest.TestCase):
     def setUp(self):
         self.m,self.lock,self.blobs,self.java=fixtures()
@@ -48,6 +56,21 @@ class IngressContracts(unittest.TestCase):
         self.assertEqual(len(out),3)
         self.assertEqual(receipt['status'],'STATIC_ONLY_NOT_APPROVED_FOR_PUBLICATION')
         self.assertIs(receipt['approved_for_publication'],False)
+        self.assertIsNone(receipt['review_evidence_sha256'])
+
+    def test_explicit_checked_in_approval_supplies_exact_evidence_without_publishing(self):
+        self.lock.update(status='APPROVED_FOR_PUBLICATION', evidence=synthetic_evidence())
+        before = copy.deepcopy(self.lock)
+        out, receipt = a.assemble(self.m, self.lock, self.fetch)
+        self.assertEqual(set(out), set(a.EXPECTED_NAMES.values()) | {'review-evidence.json'})
+        self.assertEqual(out[a.EXPECTED_NAMES['java']], self.java)
+        self.assertEqual(json.loads(out['review-evidence.json']), {
+            'schema': 1, 'release': '4.1.84', 'evidence': self.lock['evidence']})
+        self.assertEqual(receipt['review_evidence_sha256'], a.sha256(out['review-evidence.json']))
+        self.assertEqual(receipt['status'], 'STATIC_ONLY_NOT_APPROVED_FOR_PUBLICATION')
+        self.assertIs(receipt['approved_for_publication'], False)
+        self.assertEqual(self.lock, before)
+        self.assertEqual(a.assemble(self.m, self.lock, self.fetch), (out, receipt))
 
     def test_wrong_part_bytes_refused(self):
         self.blobs[self.m['java']['parts'][0]['git_blob_sha1']]=b'substituted wrong bytes'
@@ -70,15 +93,48 @@ class IngressContracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Duplicate Java part'):
             a.validate_source(self.m,self.lock)
 
-    def test_unapproved_lock_required(self):
+    def test_an_approval_flag_without_review_evidence_is_refused(self):
         self.lock['status']='APPROVED_FOR_PUBLICATION'
-        with self.assertRaisesRegex(ValueError,'pending review'):
+        with self.assertRaisesRegex(ValueError,'Missing review evidence'):
             a.assemble(self.m,self.lock,self.fetch)
 
     def test_hidden_evidence_pending_refused(self):
         self.lock['evidence']={'license':'https://example.org'}
-        with self.assertRaisesRegex(ValueError,'pending review'):
+        with self.assertRaisesRegex(ValueError,'Pending review'):
             a.assemble(self.m,self.lock,self.fetch)
+
+    def test_incomplete_duplicate_or_placeholder_approval_is_refused_before_fetch(self):
+        self.lock.update(status='APPROVED_FOR_PUBLICATION', evidence=synthetic_evidence())
+        bad = []
+        for key in a.official.REVIEW_KEYS:
+            record = copy.deepcopy(self.lock)
+            del record['evidence'][key]
+            bad.append(record)
+        for url in ('', 'https://example.invalid/receipt',
+                    'http://github.com/wickidcow/SFL_RP_Official/issues/6',
+                    self.lock['evidence']['java_client']):
+            record = copy.deepcopy(self.lock)
+            record['evidence']['bedrock_client'] = url
+            bad.append(record)
+        record = copy.deepcopy(self.lock)
+        record['status'] = 'STATIC_ONLY'
+        bad.append(record)
+        for record in bad:
+            with self.subTest(record=record), self.assertRaises(ValueError):
+                a.assemble(self.m, record, lambda *_: self.fail('Unapproved evidence caused a fetch'))
+
+    def test_approved_lock_does_not_allow_old_companion_or_map_digests(self):
+        self.lock.update(status='APPROVED_FOR_PUBLICATION', evidence=synthetic_evidence())
+        for role in ('java', 'models', 'geyser', 'map'):
+            record = copy.deepcopy(self.lock)
+            record['asset_sha256'][role] = '1' * 64
+            with self.subTest(role=role), self.assertRaisesRegex(ValueError, 'fingerprint'):
+                a.assemble(self.m, record, lambda *_: self.fail('Stale source caused a fetch'))
+
+    def test_invalid_source_pin_is_refused_even_when_both_records_agree(self):
+        self.m['map_sha256'] = self.lock['asset_sha256']['map'] = 'not-a-digest'
+        with self.assertRaisesRegex(ValueError, 'Invalid source lock digest'):
+            a.assemble(self.m, self.lock, self.fetch)
 
     def test_mismatched_map_pin_refused(self):
         self.m['map_sha256']='5'*64
@@ -137,7 +193,7 @@ class IngressContracts(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('SFL_V84_PRIVATE_PACK_DIR'), 'Exact source packs not available in public repo')
 class ExactPrivateOwnerFixtures(unittest.TestCase):
-    def test_byte_identical_owner_reviewed_three_zip_set(self):
+    def source_fixture(self):
         root=Path(os.environ['SFL_V84_PRIVATE_PACK_DIR'])
         manifest=a.read_json(Path(os.environ['SFL_V84_PRIVATE_MANIFEST']))
         lock=a.read_json(Path(os.environ['SFL_V84_PRIVATE_LOCK']))
@@ -151,10 +207,71 @@ class ExactPrivateOwnerFixtures(unittest.TestCase):
         objects={a.git_sha1(part):part for part in parts}
         for name in (a.EXPECTED_NAMES['models'],a.EXPECTED_NAMES['geyser']):
             objects[a.git_sha1(originals[name])]=originals[name]
+        return manifest, lock, originals, objects
+
+    def test_byte_identical_owner_reviewed_three_zip_set(self):
+        manifest, lock, originals, objects = self.source_fixture()
         actual,receipt=a.assemble(manifest,lock,lambda repo,sha:objects[sha])
         self.assertEqual(actual,originals)
         self.assertEqual(len(receipt['java_part_git_shas']),14)
         self.assertFalse(receipt['approved_for_publication'])
+
+    def test_current_staging_bytes_cannot_be_published_with_a_changed_approval_flag(self):
+        manifest, lock, _, objects = self.source_fixture()
+        lock.update(status='APPROVED_FOR_PUBLICATION', evidence=synthetic_evidence())
+        actual, _ = a.assemble(manifest, lock, lambda repo, sha: objects[sha])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name, raw in actual.items():
+                (directory / name).write_bytes(raw)
+            approved = directory / 'synthetic-lock.json'
+            approved.write_text(json.dumps(lock))
+            with self.assertRaisesRegex(ValueError, 'Staging-only Geyser'):
+                a.official.verify(directory, lock['asset_sha256'],
+                                  require_approvals=True, approval_lock=approved)
+
+    def test_joint_companions_and_existing_java_chunks_reach_the_independent_gate(self):
+        import prepare_v84_geyser_final as finalizer
+
+        manifest, lock, originals, objects = self.source_fixture()
+        evidence = synthetic_evidence()
+        evidence['official_source'] = ('https://github.com/wickidcow/SFL_RP_Official/actions/runs/'
+                                       + str(finalizer.SOURCE_RUN))
+        # All approvals below are temporary parser fixtures. No checked-in
+        # approval, source manifest, or original archive is changed by the test.
+        receipt = {
+            'schema': 1, 'release': '4.1.84', 'status': 'APPROVED_FOR_JOINT_METADATA_FINALIZATION',
+            'source': {'staged_geyser_sha256': finalizer.SOURCE_SHA,
+                       'java_sha256': finalizer.JAVA_SHA, 'models_sha256': finalizer.MODELS_SHA,
+                       'model_map_sha256': finalizer.MAP_SHA, 'bedrock_mcpack_sha256': finalizer.BEDROCK_SHA,
+                       'official_source_commit': finalizer.SOURCE_COMMIT,
+                       'official_staging_run': finalizer.SOURCE_RUN},
+            'review_evidence': evidence}
+        models, geyser, _ = finalizer.finalize(
+            originals[a.EXPECTED_NAMES['geyser']], originals[a.EXPECTED_NAMES['models']],
+            finalizer.pretty(receipt), (Path(__file__).resolve().parents[1] / 'LICENSE').read_bytes())
+        java_before = copy.deepcopy(manifest['java'])
+        for role, raw in (('models', models), ('geyser', geyser)):
+            manifest[role] = descriptor(role, raw)
+            lock['asset_sha256'][role] = a.sha256(raw)
+            objects[a.git_sha1(raw)] = raw
+        lock.update(status='APPROVED_FOR_PUBLICATION', evidence=evidence)
+        files, source = a.assemble(manifest, lock, lambda repo, sha: objects[sha])
+        self.assertEqual(manifest['java'], java_before)
+        self.assertEqual(files[a.EXPECTED_NAMES['java']], originals[a.EXPECTED_NAMES['java']])
+        self.assertFalse(source['approved_for_publication'])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for name, raw in files.items():
+                (directory / name).write_bytes(raw)
+            approved = directory / 'synthetic-lock.json'
+            approved.write_text(json.dumps(lock))
+            result = a.official.verify(directory, lock['asset_sha256'],
+                                       require_approvals=True, approval_lock=approved)
+            self.assertEqual(result['status'], 'APPROVAL_CHECKED')
+            self.assertEqual(result['model_assignments'], 2596)
+            self.assertEqual(result['geyser']['mappings'], 2607)
+            self.assertEqual(result['review_evidence'], evidence)
 
 
 if __name__=='__main__':unittest.main()
