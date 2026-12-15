@@ -286,8 +286,20 @@ def verify(path,expected,require_approvals=False,approval_lock=None):
         with safe_zip(raws['geyser']) as z:
             provenance=unique_json(z.read('AUDIT/provenance.json'))
             require(provenance.get('status')=='VERIFIED_FOR_PUBLICATION' and
-                    provenance.get('distribution_rights')=='CLEARED',
+                    provenance.get('distribution_rights')=='CLEARED' and
+                    all(provenance.get(topic)=='VERIFIED'
+                        for topic in ('java_client','geyser_runtime','bedrock_client')),
                     'Staging-only Geyser is not approved for public distribution')
+            armor_audit='AUDIT/ARMOR-ICON-VERIFICATION.json'
+            require(armor_audit in z.namelist(), 'Missing current armor acceptance audit')
+            acceptance=unique_json(z.read(armor_audit))
+            require(acceptance.get('publication_allowed') is True and
+                    all(acceptance.get(field)==provenance.get(field)
+                        for field in ('status','distribution_rights','java_client','geyser_runtime','bedrock_client')),
+                    'Current armor audit is not approved consistently with provenance')
+            require(acceptance.get('mcpack_sha256')==gey['mcpack_sha256'] and
+                    acceptance.get('model_map_sha256')==expected['map'],
+                    'Current armor acceptance refers to another pack or model map')
         require(not any('TEST' in name or 'STAGING' in name for name in NAMES.values()),
                 'Unexpected test asset name')
     return {'schema':1,'release':'4.1.84','status':'APPROVAL_CHECKED' if reviews else 'STATIC_ONLY',

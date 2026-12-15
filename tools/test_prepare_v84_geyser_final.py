@@ -40,7 +40,20 @@ def receipt():
         'geyser_runtime':'https://github.com/wickidcow/Slimefun-Legacy/issues/2',
         'bedrock_client':'https://github.com/wickidcow/Slimefun-Legacy/issues/3',
         'distribution_rights':'https://github.com/wickidcow/Slimefun-Legacy/issues/4',
-        'official_source':'https://github.com/wickidcow/SFL_RP_Official/actions/runs/49287129461'}}
+        'official_source':'https://github.com/wickidcow/SFL_RP_Official/actions/runs/' + str(f.SOURCE_RUN)}}
+
+
+def replace_geyser_members(raw, replacements):
+    """Build an in-memory negative fixture with valid self-checksums."""
+    output = io.BytesIO()
+    with f.safe_zip(raw) as archive, ZipFile(output, 'w') as result:
+        members = {name: archive.read(name) for name in archive.namelist()}
+        members.update(replacements)
+        members['SHA256SUMS.txt'] = ('\n'.join(f.sha256(data) + '  ' + name
+            for name, data in sorted(members.items()) if name != 'SHA256SUMS.txt') + '\n').encode('ascii')
+        for entry in archive.infolist():
+            result.writestr(entry, members[entry.filename])
+    return output.getvalue()
 
 
 class Finalizer(unittest.TestCase):
@@ -57,7 +70,9 @@ class Finalizer(unittest.TestCase):
     def test_real_staged_archive_pinned(self):
         self.assertEqual(f.sha256(self.source),f.SOURCE_SHA)
         self.assertEqual(f.sha256(self.original[f.MCPACK]),f.BEDROCK_SHA)
-        self.assertEqual(len(self.original),28)
+        self.assertEqual(len(self.original),30)
+        self.assertEqual(f.sha256(self.original[f.RESTORED]),f.RESTORED_SHA)
+        self.assertEqual(f.unique_json(self.original[f.ARMOR])['counts']['added_armor_routes'],127)
 
     @NEEDS_PAIR
     def test_readonly_preflight_no_output(self):
@@ -68,6 +83,8 @@ class Finalizer(unittest.TestCase):
             self.assertEqual(json.loads(p.stdout)['status'],'BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE')
             self.assertFalse(output.exists())
             self.assertEqual(json.loads(p.stdout)['models_sha256'], f.MODELS_SHA)
+            self.assertEqual(json.loads(p.stdout)['mappings'], 2734)
+            self.assertEqual(json.loads(p.stdout)['members'], 30)
 
     @NEEDS_PAIR
     def test_temp_reviewed_candidate_preserves_all_gameplay_bytes(self):
@@ -84,8 +101,8 @@ class Finalizer(unittest.TestCase):
             self.assertEqual(guide, old.read('README.txt').replace(f.PENDING_LINE, f.QUALIFIED_LINE))
             self.assertEqual(guide.count(b'RELEASE STATUS: Qualified for v4.1.84.\n'), 1)
             self.assertNotIn(b'CANDIDATE STATUS:', guide)
-        self.assertEqual(report['preserved_byte_identical_members'],24)
-        self.assertEqual(report['new_members'],30)
+        self.assertEqual(report['preserved_byte_identical_members'],26)
+        self.assertEqual(report['new_members'],32)
         with ZipFile(io.BytesIO(proposed)) as z:
             for name,data in self.original.items():
                 if name not in f.MODIFIED:
@@ -99,11 +116,19 @@ class Finalizer(unittest.TestCase):
             self.assertEqual(z.read('SHA256SUMS.txt').decode().splitlines(),
                              [f.sha256(z.read(n)) + '  ' + n for n in sorted(z.namelist())
                               if n != 'SHA256SUMS.txt'])
-            self.assertTrue(f.unique_json(z.read(f.RESTORED))['publication_allowed'])
+            self.assertEqual(z.read(f.MCPACK), self.original[f.MCPACK])
+            self.assertEqual(z.read(f.RESTORED), self.original[f.RESTORED])
+            self.assertIs(f.unique_json(z.read(f.RESTORED))['publication_allowed'], False)
+            armor = f.unique_json(z.read(f.ARMOR))
+            original_armor = f.unique_json(self.original[f.ARMOR])
+            changes = {'status':'VERIFIED_FOR_PUBLICATION', 'distribution_rights':'CLEARED',
+                       'java_client':'VERIFIED', 'geyser_runtime':'VERIFIED',
+                       'bedrock_client':'VERIFIED', 'publication_allowed':True}
+            self.assertEqual(armor, original_armor | changes)
             self.assertEqual(f.unique_json(z.read('AUDIT/FINALIZATION-EVIDENCE.json'))['release_readiness'],
                              'FINAL_METADATA_REVIEW_REQUIRED')
         with f.safe_zip(proposed) as z:
-            self.assertEqual(len(z.namelist()), 30)
+            self.assertEqual(len(z.namelist()), 32)
 
     @unittest.skipUnless(FIXTURES and JAVA.is_file(), "Exact three-pack fixture required")
     def test_official_pair_checker_rejects_both_mixed_generations(self):
@@ -113,11 +138,50 @@ class Finalizer(unittest.TestCase):
         yaml, rows = official.matching_java(java, models)
         self.assertEqual(len(rows), 2596)
         result = official.matching_geyser(geyser, java, yaml, models, len(rows))
-        self.assertEqual(result['mappings'], 2607)
+        self.assertEqual(result['mappings'], 2734)
+        self.assertEqual(result['atlas_entries'], 3178)
+        self.assertEqual(result['armor_routes_checked'], 127)
         self.assertEqual(result['mcpack_sha256'], f.BEDROCK_SHA)
         for wrong_geyser, wrong_models in ((self.source, models), (geyser, self.models)):
             with self.assertRaisesRegex(ValueError, 'input_models_zip_sha256'):
                 official.matching_geyser(wrong_geyser, java, yaml, wrong_models, len(rows))
+
+    @unittest.skipUnless(FIXTURES and JAVA.is_file(), "Exact three-pack fixture required")
+    def test_publication_requires_current_armor_acceptance(self):
+        # Synthetic approvals live only in memory or this temporary directory.
+        # The checked-in pending lock and the staged input ZIPs are never changed.
+        models, geyser, _ = f.finalize(self.source, self.models, f.pretty(receipt()), self.license)
+        with f.safe_zip(geyser) as archive:
+            approved_armor = f.unique_json(archive.read(f.ARMOR))
+        with tempfile.TemporaryDirectory() as td:
+            directory = Path(td)
+            (directory / official.NAMES['java']).write_bytes(JAVA.read_bytes())
+            (directory / official.NAMES['models']).write_bytes(models)
+            evidence = receipt()['review_evidence']
+            (directory / 'review-evidence.json').write_bytes(f.pretty(
+                {'schema':1, 'release':'4.1.84', 'evidence':evidence}))
+            lock = directory / 'synthetic-approval.json'
+
+            def verify(candidate):
+                (directory / official.NAMES['geyser']).write_bytes(candidate)
+                pins = {'java':f.JAVA_SHA, 'models':f.sha256(models),
+                        'geyser':f.sha256(candidate), 'map':f.MAP_SHA}
+                lock.write_bytes(f.pretty({'schema':1, 'release':'4.1.84',
+                    'status':'APPROVED_FOR_PUBLICATION', 'asset_sha256':pins, 'evidence':evidence}))
+                return official.verify(directory, pins, require_approvals=True, approval_lock=lock)
+
+            # Historical 1.0.10 flags correctly remain pending in an accepted successor.
+            self.assertEqual(verify(geyser)['status'], 'APPROVAL_CHECKED')
+            variants = (
+                ('current audit still pending', f.unique_json(self.original[f.ARMOR]), 'not approved'),
+                ('publication flag still pending', approved_armor | {'publication_allowed':False}, 'not approved'),
+                ('runtime disagrees with provenance', approved_armor | {'geyser_runtime':'NOT_VERIFIED'}, 'not approved'),
+                ('acceptance belongs to another inner pack', approved_armor | {'mcpack_sha256':'0'*64}, 'another pack'),
+            )
+            for label, audit, error in variants:
+                candidate = replace_geyser_members(geyser, {f.ARMOR:f.pretty(audit)})
+                with self.subTest(label=label), self.assertRaisesRegex(ValueError, error):
+                    verify(candidate)
 
     @NEEDS_PAIR
     def test_repeated_finalization_is_deterministic(self):
@@ -206,6 +270,17 @@ class Finalizer(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Missing explicit'):
             f.approved_receipt(f.pretty(rec))
 
+    def test_checked_in_example_is_pending_and_exactly_bound(self):
+        example = f.unique_json((Path(__file__).resolve().parents[1] /
+            'review/v84-geyser-finalization.example.json').read_bytes())
+        self.assertEqual(example['status'], 'PENDING_REVIEW')
+        self.assertEqual(example['source'], receipt()['source'])
+        self.assertEqual(example['review_evidence']['official_source'], receipt()['review_evidence']['official_source'])
+        self.assertTrue(all(example['review_evidence'][topic] == ''
+                            for topic in f.EVIDENCE_TOPICS - {'official_source'}))
+        with self.assertRaisesRegex(ValueError, 'Missing explicit'):
+            f.approved_receipt(f.pretty(example))
+
     def test_duplicate_evidence_refused(self):
         rec=receipt();rec['review_evidence']['bedrock_client']=rec['review_evidence']['java_client']
         with self.assertRaisesRegex(ValueError,'distinct evidence'):
@@ -223,12 +298,12 @@ class Finalizer(unittest.TestCase):
                 f.approved_receipt(f.pretty(rec))
 
     def test_wrong_run_refused(self):
-        rec=receipt();rec['source']['official_staging_run']=49287129462
+        rec=receipt();rec['source']['official_staging_run']=f.SOURCE_RUN + 1
         with self.assertRaisesRegex(ValueError,'another candidate'):
             f.approved_receipt(f.pretty(rec))
 
     def test_wrong_source_url_refused(self):
-        rec=receipt();rec['review_evidence']['official_source']= 'https://github.com/wickidcow/SFL_RP_Official/actions/runs/49287129462'
+        rec=receipt();rec['review_evidence']['official_source']= 'https://github.com/wickidcow/SFL_RP_Official/actions/runs/' + str(f.SOURCE_RUN + 1)
         with self.assertRaisesRegex(ValueError,'Wrong official staging source'):
             f.approved_receipt(f.pretty(rec))
 

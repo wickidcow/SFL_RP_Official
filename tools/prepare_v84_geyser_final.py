@@ -19,14 +19,14 @@ import unicodedata
 from urllib.parse import urlsplit
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-SOURCE_SHA = '0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9'
+SOURCE_SHA = '80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69'
 JAVA_SHA = 'c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21'
 MODELS_SHA = 'fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4'
 MAP_SHA = 'b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c'
-BEDROCK_SHA = '8ba8ab1025f2257dd238115e7136e6adba8364bce6a9c54ee5f4b60fa65d86cb'
+BEDROCK_SHA = '98d5aad27023c74789cbc233cb80925ca141cbf8b5f54617473d434a5976735f'
 GPL_SHA = '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
-SOURCE_COMMIT = '8505e26eb58da56b37c309d5710a1a7c33d2ab69'
-SOURCE_RUN = 49287129461
+SOURCE_COMMIT = 'ae7384f5664d94b5ad023e725defc96ed47f7b56'
+SOURCE_RUN = 49460754253
 MODELS_NAME = 'SlimefunRP-item-models-yml.zip'
 GEYSER_NAME = 'SlimefunLegacyRP_Geyser.zip'
 PENDING_LINE = b'CANDIDATE STATUS: Pending final v84 qualification; not an official release.\n'
@@ -34,8 +34,10 @@ QUALIFIED_LINE = b'RELEASE STATUS: Qualified for v4.1.84.\n'
 EVIDENCE_TOPICS = frozenset(('java_client', 'geyser_runtime', 'bedrock_client', 'distribution_rights', 'official_source'))
 PROVENANCE = 'AUDIT/provenance.json'
 RESTORED = 'AUDIT/RESTORED-MAPPINGS-VERIFICATION.json'
-MCPACK = 'Geyser-Spigot/packs/SlimefunBedrockRP_1.0.10.mcpack'
-MODIFIED = frozenset((PROVENANCE, RESTORED, 'README.txt', 'SHA256SUMS.txt'))
+RESTORED_SHA = '5f8429007f4c7ab0d6b658b06a67126f73d06100ecb0885e557d37fac25b3e6e'
+ARMOR = 'AUDIT/ARMOR-ICON-VERIFICATION.json'
+MCPACK = 'Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack'
+MODIFIED = frozenset((PROVENANCE, ARMOR, 'README.txt', 'SHA256SUMS.txt'))
 ADDED = frozenset(('AUDIT/FINALIZATION-EVIDENCE.json', 'LICENSE.txt'))
 ZIP_MAX_BYTES = 16_000_000
 ZIP_MAX_ENTRIES = 128
@@ -114,10 +116,11 @@ def source_members(raw: bytes) -> tuple[list, dict]:
     with safe_zip(raw) as z:
         original = {i.filename:z.read(i) for i in z.infolist()}
         info = list(z.infolist())
-    require(len(original) == 28 and MCPACK in original and MODIFIED <= set(original),
+    require(len(original) == 30 and MCPACK in original and RESTORED in original and MODIFIED <= set(original),
             'Staged Geyser member layout differs')
     require(sha256(original[MCPACK]) == BEDROCK_SHA, 'Bedrock mcpack differs')
-    p = unique_json(original[PROVENANCE]);r = unique_json(original[RESTORED])
+    require(sha256(original[RESTORED]) == RESTORED_SHA, 'Historical 1.0.10 review bytes differ')
+    p = unique_json(original[PROVENANCE]); armor = unique_json(original[ARMOR])
     expected = {'input_java_sha256':JAVA_SHA, 'input_models_zip_sha256':MODELS_SHA,
                 'input_models_yaml_sha256':MAP_SHA, 'slimefun_mcpack_sha256':BEDROCK_SHA}
     require(all(p.get(key) == sha for key,sha in expected.items()), 'Staged source provenance mismatch')
@@ -125,12 +128,19 @@ def source_members(raw: bytes) -> tuple[list, dict]:
             p.get('distribution_rights') == 'NOT_CLEARED' and
             all(p.get(topic) == 'NOT_VERIFIED' for topic in ('java_client','geyser_runtime','bedrock_client')),
             'Unexpected staged Geyser acceptance fields')
-    require(p.get('counts',{}).get('total_slimefun_mappings') == 2607 and
-            p.get('counts',{}).get('assigned_slimefun_ids') == 2596, 'Mapping roster differs')
-    require(r.get('status') == 'STATIC_REVIEW_ONLY_NOT_APPROVED_FOR_PUBLICATION' and
-            r.get('publication_allowed') is False and
-            all(r.get(k) is False for k in ('rights_review_complete','native_geyser_test_complete','bedrock_client_test_complete')),
-            'Unexpected historical review flags')
+    require(p.get('counts',{}).get('total_slimefun_mappings') == 2734 and
+            p.get('counts',{}).get('assigned_slimefun_ids') == 2596 and
+            p.get('counts',{}).get('atlas_entries') == 3178, 'Mapping roster differs')
+    require(armor.get('status') == 'STATIC_REVIEW_ONLY_NOT_APPROVED_FOR_PUBLICATION' and
+            armor.get('publication_allowed') is False and
+            armor.get('distribution_rights') == 'NOT_CLEARED' and
+            all(armor.get(topic) == 'NOT_VERIFIED' for topic in ('java_client','geyser_runtime','bedrock_client')),
+            'Unexpected current armor acceptance fields')
+    require(armor.get('mcpack') == MCPACK and armor.get('mcpack_sha256') == BEDROCK_SHA and
+            armor.get('model_map_sha256') == MAP_SHA and armor.get('counts',{}).get('added_armor_routes') == 127 and
+            armor.get('counts',{}).get('total_mapping_rows') == 2734 and
+            armor.get('counts',{}).get('atlas_entries') == 3178,
+            'Current armor audit refers to another candidate')
     recorded = original['SHA256SUMS.txt'].decode('ascii').splitlines()
     computed = [sha256(data) + '  ' + name for name,data in sorted(original.items()) if name!='SHA256SUMS.txt']
     require(recorded == computed, 'Staged self-checksums differ')
@@ -186,13 +196,19 @@ def release_readme() -> bytes:
     return ('''SLIMEFUN LEGACY v4.1.84 — OPTIONAL GEYSER/BEDROCK RESOURCE PACK
 
 This release candidate is intended for the Slimefun Legacy v4.1.84
-matching Java model pack. It carries the reviewed 2,607 custom-item mappings
-and unchanged SlimefunBedrockRP_1.0.10.mcpack, including historical alias IDs.
+matching Java model pack. It carries 2,734 custom-item mappings and the exact
+reviewed SlimefunBedrockRP_1.0.11.mcpack, including historical alias IDs.
+The 127 added armor inventory/guide routes include 36 Supreme routes and
+91 other source-backed registrations. All 2,607 earlier mapping rows and
+their existing icon bytes are preserved.
 
 SERVER OWNER INSTALLATION (BACK UP FIRST)
 1. Stop the Geyser server and save a copy of its Geyser-Spigot directory.
-2. Remove older SlimefunBedrockRP files from the ACTIVE packs folder. This
-   release keeps the SAME Bedrock UUID/version; do not load both copies.
+2. Move older SlimefunBedrockRP files out of the ACTIVE packs folder. The
+   successor keeps the SAME Bedrock UUIDs and advances to version 1.0.11;
+   do not load both generations. Back up and move obsolete Slimefun-only
+   custom mappings too. Review shared mapping ownership before replacement;
+   do not bulk-delete unrelated or site-specific definitions.
 3. Merge the contents of the Geyser-Spigot folder into plugins/Geyser-Spigot/.
    Do not replace other plugins, resource packs or Albion-specific data.
 4. Restart; verify custom content is enabled, the Geyser mappings load without
@@ -201,11 +217,23 @@ SERVER OWNER INSTALLATION (BACK UP FIRST)
    If problems occur, stop Geyser and restore the backed-up directory.
 
 No player inventory, Slimefun database, QuickShop template or stored machine
-should be rewritten to install this optional resource pack.
+should be rewritten to install this optional resource pack. Slimefun Doctor
+is not required for this installation.
+
+Inventory icons do not establish worn-armor, trim or dye/tint parity. Four
+highest-tier Supreme icons use static frame zero of the original Java
+animations. Legacy custom-model-data mappings use minimum thresholds, not
+equality; unregistered higher values in gaps may inherit a lower mapping.
+Known registered controls and original mapped numbers are recorded in the
+armor audit. They are not a complete 45-addon native runtime census.
 
 Publication metadata and public source/client evidence are recorded in
-AUDIT/FINALIZATION-EVIDENCE.json. Original metadata artifacts and all 2,607
-mapping definitions are preserved except for their reviewed approval statuses.
+AUDIT/FINALIZATION-EVIDENCE.json. Only current provenance and armor-audit
+acceptance metadata, this guide and self-checksums change in finalization.
+The historical 1.0.10 restoration audit remains byte-identical. Original
+static audit limits and registry observations are retained as source evidence;
+later client acceptance is recorded separately in the finalization receipt.
+All 2,734 mapping rows and the nested 1.0.11 pack remain byte-identical.
 The included LICENSE.txt is GNU GPL version 3. Original contributor credits
 are preserved in AUDIT/SOURCE-CREDITS.json; complete modifiable sources:
 https://github.com/wickidcow/SFL_RP_Official
@@ -234,18 +262,17 @@ def finalize(stage: bytes, models: bytes, evidence: bytes, license_text: bytes) 
     models_digest = sha256(new_models)
 
     final = dict(originals)
-    prov = unique_json(final[PROVENANCE]); restored = unique_json(final[RESTORED])
+    prov = unique_json(final[PROVENANCE]); armor = unique_json(final[ARMOR])
     prov.update(status='VERIFIED_FOR_PUBLICATION', input_models_zip_sha256=models_digest,
                 distribution_rights='CLEARED',
                 java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client='VERIFIED')
     prov['notes'] = [s for s in prov.get('notes', []) if 'Never distribute this test ZIP' not in s]
     prov['notes'].append('Reviewed runtime/rights records: AUDIT/FINALIZATION-EVIDENCE.json')
-    restored.update(status='VERIFIED_FOR_PUBLICATION', review_status='RUNTIME_AND_RIGHTS_REVIEW_COMPLETE',
-                    rights_review_complete=True, native_geyser_test_complete=True,
-                    bedrock_client_test_complete=True, publication_allowed=True)
-    restored['review_note'] = 'All 2607 mapping rows and the original Bedrock mcpack are unchanged; see audited public acceptance evidence.'
+    armor.update(status='VERIFIED_FOR_PUBLICATION', distribution_rights='CLEARED',
+                 java_client='VERIFIED', geyser_runtime='VERIFIED', bedrock_client='VERIFIED',
+                 publication_allowed=True)
     final[PROVENANCE] = pretty(prov)
-    final[RESTORED] = pretty(restored)
+    final[ARMOR] = pretty(armor)
     final['AUDIT/FINALIZATION-EVIDENCE.json'] = pretty({**receipt, 'stage_zip_sha256':SOURCE_SHA,
         'final_models_zip_sha256':models_digest,
         'release_readiness':'FINAL_METADATA_REVIEW_REQUIRED',
@@ -297,7 +324,7 @@ def main():
         print(json.dumps({'status':'BLOCKED_PENDING_INDEPENDENT_CLIENT_EVIDENCE',
                           'stage_sha256':sha256(stage),'bedrock_sha256':sha256(original[MCPACK]),
                           'models_sha256':sha256(models) if models is not None else None,
-                          'mappings':2607,'members':len(members),
+                          'mappings':2734,'armor_routes':127,'atlas_entries':3178,'members':len(members),
                           'required_topics':sorted(EVIDENCE_TOPICS)},indent=2))
         return
     require(args.confirm_reviewed and args.evidence and args.license and models is not None,
