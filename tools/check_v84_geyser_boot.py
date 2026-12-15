@@ -26,6 +26,7 @@ import time
 import zipfile
 
 
+RUNTIME_SHA = 'c09ab02223446cacd5e8072858d0277d2d27344968814798b65e3baa6e0f1012'
 PACK_SHA = '80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69'
 JAR_SHA = 'd4175b4346180deab0a5d2dce6a51d0844f3f82c39f3e4158dff353c089cb310'
 GEYSER_COMMIT = '52e8a8ae5e476e8bd41b16c7b961c8e005c774ea'
@@ -85,17 +86,23 @@ def config():
     }
 
 
-def stage_pack(pack, runtime):
-    require(file_sha(pack) == PACK_SHA, 'Wrong exact staged Geyser ZIP')
+def stage_pack(pack, runtime, expected_sha=PACK_SHA):
+    require(pack.is_file() and not pack.is_symlink() and 0 < pack.stat().st_size < 16_000_000,
+            'Expected regular bounded input')
     raw = pack.read_bytes()
+    require(sha(raw) == expected_sha, 'Wrong exact staged Geyser ZIP')
     files = []
     item_ids = set()
     skull_hashes = set()
     with zipfile.ZipFile(io.BytesIO(raw)) as outer:
         require(len(outer.namelist()) == len(set(outer.namelist())), 'Duplicate ZIP entries')
-        selected = [n for n in outer.namelist()
-                    if n.startswith('Geyser-Spigot/custom_mappings/') or n == MCPACK]
+        # The approved companion changes outer metadata. Install only the same
+        # 24 files as the reviewed 1.0.11 ZIP, regardless of the outer pin.
+        selected = sorted(n for n in outer.namelist() if n.startswith('Geyser-Spigot/'))
         require(len(selected) == 24 and MCPACK in selected, 'Unexpected runtime input files')
+        require(sum(outer.getinfo(n).file_size for n in selected) <= 32_000_000, 'Oversized runtime files')
+        checks = ''.join(sha(outer.read(n)) + '  ' + n + '\n' for n in selected)
+        require(sha(checks.encode()) == RUNTIME_SHA, 'Runtime file set differs from the reviewed pack')
         for name in selected:
             parts = PurePosixPath(name).parts
             require(len(parts) == 3 and all(p not in ('', '.', '..') for p in parts)
@@ -126,7 +133,7 @@ def stage_pack(pack, runtime):
             destination.write_bytes(data)
             files.append({'path': '/'.join(parts[1:]), 'bytes': len(data), 'sha256': sha(data)})
     require(len(item_ids) == 2734 and len(skull_hashes) == 90, 'Wrong exact mapping counts')
-    return {'pack_sha256': sha(raw), 'mcpack_sha256': MCPACK_SHA,
+    return {'pack_sha256': sha(raw), 'runtime_sha256': RUNTIME_SHA, 'mcpack_sha256': MCPACK_SHA,
             'pack_name': manifest['header']['name'], 'pack_version': [1, 0, 11],
             'mapping_rows': len(item_ids), 'skull_hashes': len(skull_hashes), 'files': files}
 
@@ -242,7 +249,7 @@ class Console:
         self.process.stdin.flush()
 
 
-def run(pack, jar, report_dir, scratch):
+def run(pack, jar, report_dir, scratch, expected_sha=PACK_SHA):
     require(file_sha(jar) == JAR_SHA, 'Wrong pinned Geyser standalone JAR')
     lifecycle = messages(jar)
     report_dir.mkdir(parents=False, exist_ok=False)
@@ -258,7 +265,7 @@ def run(pack, jar, report_dir, scratch):
     with tempfile.TemporaryDirectory(prefix='v84-geyser-boot-', dir=scratch) as private:
         runtime = Path(private)
         try:
-            inputs = stage_pack(pack, runtime)
+            inputs = stage_pack(pack, runtime, expected_sha)
             report['inputs'] = inputs
             config_raw = (json.dumps(config(), indent=2) + '\n').encode()
             (runtime / 'config.yml').write_bytes(config_raw)  # JSON is valid YAML.
@@ -289,6 +296,11 @@ def run(pack, jar, report_dir, scratch):
                     return False
 
             console.until(read_dump, DUMP_SECONDS, 'local offline dump')
+            # Preserve only numeric registration observations if validation fails.
+            observed = captured['dump'].get('mappingInfo', {})
+            report['observed_counts'] = {k: observed[k] for k in
+                ('customBlocks', 'customSkulls', 'customItems', 'customEntities')
+                if type(observed.get(k)) is int}
             report['runtime'] = check_dump(captured['dump'], inputs)
             console.command('geyser stop')
             deadline = time.monotonic() + STOP_SECONDS
@@ -300,7 +312,7 @@ def run(pack, jar, report_dir, scratch):
             require(lifecycle['stopped'] in console.text(), 'Missing Geyser successful shutdown marker')
             for member in inputs['files']:
                 require(file_sha(runtime / member['path']) == member['sha256'], 'Runtime changed an installed input')
-            require(file_sha(pack) == PACK_SHA and file_sha(jar) == JAR_SHA, 'Original input bytes changed')
+            require(file_sha(pack) == expected_sha and file_sha(jar) == JAR_SHA, 'Original input bytes changed')
             errors, warnings = log_findings(console.text())
             report.update({'errors': errors, 'warnings': warnings, 'clean_stop': True,
                            'exit_code': process.returncode})
@@ -341,12 +353,14 @@ def run(pack, jar, report_dir, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pack', type=Path, required=True)
+    parser.add_argument('--expected-sha256', default=PACK_SHA,
+                        help='Checked-in outer archive pin. Runtime files are always pinned independently.')
     parser.add_argument('--geyser-jar', type=Path, required=True)
     parser.add_argument('--report-directory', type=Path, required=True)
     parser.add_argument('--scratch-directory', type=Path, required=True)
     args = parser.parse_args()
     return run(args.pack.resolve(), args.geyser_jar.resolve(), args.report_directory.resolve(),
-               args.scratch_directory.resolve())
+               args.scratch_directory.resolve(), args.expected_sha256)
 
 
 if __name__ == '__main__':

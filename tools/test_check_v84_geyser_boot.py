@@ -137,6 +137,30 @@ class LogAndInputControls(unittest.TestCase):
             self.assertEqual(actual['bound'], 'Started Geyser on 127.0.0.1:19132')
             self.assertEqual(actual['stopped'], 'Geyser shutdown successfully.')
 
+    def test_outer_pin_does_not_authorize_different_runtime_files(self):
+        stage = Path(__file__).resolve().parents[1] / 'review/downloads/SlimefunLegacyRP_Geyser-v84-Armor-Fix.zip'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = boot.stage_pack(stage, root / 'original')
+            self.assertEqual(len(original['files']), 24)
+            self.assertEqual(original['runtime_sha256'], boot.RUNTIME_SHA)
+            for changed in ('README.txt', 'mapping', 'extra'):
+                pack = root / (changed + '.zip')
+                with zipfile.ZipFile(stage) as old, zipfile.ZipFile(pack, 'w') as out:
+                    for name in old.namelist():
+                        edit = name == changed or (changed == 'mapping' and 'custom_mappings/' in name)
+                        out.writestr(name, old.read(name) + (b' ' if edit else b''))
+                    if changed == 'extra':
+                        out.writestr('Geyser-Spigot/extra.json', b'{}')
+                dest = root / changed
+                if changed == 'README.txt':
+                    actual = boot.stage_pack(pack, dest, boot.file_sha(pack))
+                    self.assertEqual(original['files'], actual['files'])
+                else:
+                    with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, 'runtime|Runtime'):
+                        boot.stage_pack(pack, dest, boot.file_sha(pack))
+                    self.assertFalse(dest.exists())
+
     def test_wrong_pack_refused_before_any_extraction(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

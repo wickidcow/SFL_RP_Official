@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'review/v84-pack-blob-ingress.json'
+      - 'tools/check_v84_geyser_boot.py'
   workflow_dispatch:
     inputs:
       geyser_boot:
@@ -118,8 +119,8 @@ jobs:
             2>&1 | tee v84-native-geyser-reader.log
           echo 'Pinned Geyser reader/comparator PASS. This does not start a server, register a live player, fetch textures or establish Bedrock client acceptance.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Observe actual pinned Geyser startup, pack registration and clean stop (opt-in)
-        if: github.event_name == 'workflow_dispatch' && inputs.geyser_boot
+      - name: Observe actual pinned Geyser startup, pack registration and clean stop
+        if: github.event_name == 'push' || inputs.geyser_boot
         shell: bash
         run: |
           set -euo pipefail
@@ -127,6 +128,7 @@ jobs:
           python3 -O -m unittest discover -s tools -p 'test_check_v84_geyser_boot.py' -v
           python3 tools/check_v84_geyser_boot.py \
             --pack candidate/SlimefunLegacyRP_Geyser.zip \
+            --expected-sha256 "$(jq -er '.asset_sha256.geyser' .github/v84-release-approval.json)" \
             --geyser-jar "$RUNNER_TEMP/v84-geyser-reader/geyser.jar" \
             --scratch-directory "$RUNNER_TEMP" \
             --report-directory v84-geyser-boot
