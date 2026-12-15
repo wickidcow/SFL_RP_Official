@@ -23,7 +23,7 @@ def dump_fixture():
     return {
         'hash': boot.JAR_SHA,
         'gitInfo': {'buildNumber': '1333', 'git.commit.id': boot.GEYSER_COMMIT},
-        'versionInfo': {'name': 'Geyser', 'version': '2.12.2-SNAPSHOT',
+        'versionInfo': {'name': 'Geyser', 'version': '2.12.2-b1333 (git-master-52e8a8a)',
                         'javaName': 'TEST VM', 'javaVendor': 'TEST', 'javaVersion': '25-TEST',
                         'mcInfo': {'javaVersions': ['TEST-JAVA'], 'javaProtocol': 1,
                                    'bedrockVersions': ['TEST-BEDROCK'], 'bedrockProtocols': [2],
@@ -52,7 +52,10 @@ class DumpControls(unittest.TestCase):
 
     def test_refuses_wrong_binary_build_source_or_version(self):
         cases = [(['hash'], '0' * 64), (['gitInfo', 'buildNumber'], '1332'),
-                 (['gitInfo', 'git.commit.id'], '0' * 40), (['versionInfo', 'version'], '2.12.3')]
+                 (['gitInfo', 'git.commit.id'], '0' * 40), (['versionInfo', 'version'], '2.12.3'),
+                 (['versionInfo', 'version'], '2.12.2-SNAPSHOT'),
+                 (['versionInfo', 'version'], '2.12.2-b1334 (git-master-52e8a8a)'),
+                 (['versionInfo', 'version'], '2.12.2-b1333 (git-master-52e8a8b)')]
         for keys, value in cases:
             with self.subTest(keys=keys):
                 document = dump_fixture()

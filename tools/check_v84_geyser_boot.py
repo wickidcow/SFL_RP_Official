@@ -179,7 +179,7 @@ def check_dump(dump, inputs):
             and git.get('git.commit.id') == GEYSER_COMMIT, 'Running Geyser build/source mismatch')
     version = dump.get('versionInfo', {})
     require(version.get('name') == 'Geyser'
-            and re.fullmatch(r'2\.12\.2(?:-SNAPSHOT)?', version.get('version', '')),
+            and version.get('version') == f'2.12.2-b1333 (git-master-{GEYSER_COMMIT[:7]})',
             'Running Geyser version mismatch')
     protocols = version.get('mcInfo', {})
     for key in ('javaVersions', 'bedrockVersions', 'bedrockProtocols'):
