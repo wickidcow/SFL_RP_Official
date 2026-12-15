@@ -7,6 +7,12 @@ on:
     paths:
       - 'review/v84-pack-blob-ingress.json'
   workflow_dispatch:
+    inputs:
+      geyser_boot:
+        description: 'Also boot the pinned Geyser JAR with the exact staging pack (no client or publication)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -112,6 +118,20 @@ jobs:
             2>&1 | tee v84-native-geyser-reader.log
           echo 'Pinned Geyser reader/comparator PASS. This does not start a server, register a live player, fetch textures or establish Bedrock client acceptance.' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Observe actual pinned Geyser startup, pack registration and clean stop (opt-in)
+        if: github.event_name == 'workflow_dispatch' && inputs.geyser_boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools -p 'test_check_v84_geyser_boot.py' -v
+          python3 -O -m unittest discover -s tools -p 'test_check_v84_geyser_boot.py' -v
+          python3 tools/check_v84_geyser_boot.py \
+            --pack candidate/SlimefunLegacyRP_Geyser.zip \
+            --geyser-jar "$RUNNER_TEMP/v84-geyser-reader/geyser.jar" \
+            --scratch-directory "$RUNNER_TEMP" \
+            --report-directory v84-geyser-boot
+          echo 'Pinned Geyser actual boot/registration/clean-stop PASS. Loopback loader only; no Bedrock client, pixels, pack download or Java backend session was tested. Approval states are unchanged.' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload exact reviewed-pack set for separate approval workflow (NEVER publish)
         uses: actions/upload-artifact@v7
         with:
@@ -129,5 +149,7 @@ jobs:
             source-blob-receipt.json
             v84-source-review.json
             v84-native-geyser-reader.log
+            v84-geyser-boot/summary.json
+            v84-geyser-boot/console.log
           retention-days: 90
           if-no-files-found: warn
