@@ -1,9 +1,9 @@
 {
   "geyser": {
-    "bytes": 1238138,
-    "git_blob_sha1": "ba832b661eef75ce0684459f2bda6890c562a378",
+    "bytes": 1284070,
+    "git_blob_sha1": "ed5fe4e3423d243003394ede39e57a3bc93208cd",
     "name": "SlimefunLegacyRP_Geyser.zip",
-    "sha256": "0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9"
+    "sha256": "80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69"
   },
   "java": {
     "bytes": 10199671,

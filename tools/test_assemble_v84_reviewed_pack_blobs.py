@@ -270,7 +270,7 @@ class ExactPrivateOwnerFixtures(unittest.TestCase):
                                        require_approvals=True, approval_lock=approved)
             self.assertEqual(result['status'], 'APPROVAL_CHECKED')
             self.assertEqual(result['model_assignments'], 2596)
-            self.assertEqual(result['geyser']['mappings'], 2607)
+            self.assertEqual(result['geyser']['mappings'], 2734)
             self.assertEqual(result['review_evidence'], evidence)
 
 

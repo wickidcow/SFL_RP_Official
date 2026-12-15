@@ -16,6 +16,11 @@ import unicodedata
 from urllib.parse import urlsplit
 import zipfile
 
+if __package__:
+    from . import verify_v84_supreme_armor as armor
+else:
+    import verify_v84_supreme_armor as armor
+
 NAMES={
     'java':'SlimefunLegacyRPv2.zip',
     'models':'SlimefunRP-item-models-yml.zip',
@@ -23,8 +28,8 @@ NAMES={
 }
 ALIAS='SlimefunLegacyRP.zip'
 EXPECTED_MAP_COUNT=2596
-EXPECTED_GEYSER_COUNT=2607
-EXPECTED_MCPACK='Geyser-Spigot/packs/SlimefunBedrockRP_1.0.10.mcpack'
+EXPECTED_GEYSER_COUNT=2734
+EXPECTED_MCPACK='Geyser-Spigot/packs/SlimefunBedrockRP_1.0.11.mcpack'
 REVIEW_KEYS={'java_client','geyser_runtime','bedrock_client','distribution_rights','official_source'}
 SWORDS={
     2200237:'slimefun:item/slimefun/weapons/blade_of_vampires',
@@ -186,9 +191,11 @@ def matching_geyser(geypack,java,yaml,models,expected_model_count):
         require(provenance.get('slimefun_mcpack_sha256')==digest(mcp),'Bedrock source checksum mismatch')
         with safe_zip(mcp) as bed:
             meta=unique_json(bed.read('manifest.json'))
-            require(meta['header']['version']==[1,0,10], 'Unexpected Bedrock pack version')
+            require(meta['header']['version']==[1,0,11], 'Unexpected Bedrock pack version')
             atlas=unique_json(bed.read('textures/item_texture.json'))['texture_data']
             check_atlas(atlas,set(bed.namelist()))
+            with safe_zip(java) as java_archive:
+                armor_routes = len(armor.verify(java_archive, parse_map(yaml), z, bed))
         pairs=set();identifiers=set();icons=set()
         for name in names:
             if name.startswith('Geyser-Spigot/custom_mappings/') and name.endswith('.json'):
@@ -206,7 +213,8 @@ def matching_geyser(geypack,java,yaml,models,expected_model_count):
         require(provenance['counts']['assigned_slimefun_ids']==expected_model_count and
                 provenance['counts']['total_slimefun_mappings']==len(pairs) and
                 provenance['counts']['atlas_entries']==len(atlas),'Unreviewed Bedrock counts')
-        return {'mappings':len(pairs),'atlas_entries':len(atlas),'mcpack_sha256':digest(mcp),
+        return {'mappings':len(pairs),'atlas_entries':len(atlas),'armor_routes_checked':armor_routes,
+                'mcpack_sha256':digest(mcp),
                 'pack_uuid':meta['header']['uuid'],'provenance_status':provenance.get('status')}
 
 

@@ -144,15 +144,15 @@ class ExactArchives(unittest.TestCase):
         cls.pins={
             'java':'c0f4d9dc0c5044f655bfc12757246b6185ee06eea74248ed1b5db3997452cd21',
             'models':'fbae515996690d991e703ba0d52a31b2d642d7b653fe7b59fbec6c523b95dbe4',
-            'geyser':'0519776e4a5fbdfc2c1562ed47ecb52b48ca3b906c77f99821e68dd2c96379a9',
+            'geyser':'80f09d20715f925e82c0c23d0a19dee484aa1df2b66dc4e4edc24796895a1e69',
             'map':'b7f8a5c3fc7ff2d1f377c84c4d7792301fbc0dde313dc28da0a93abcdf01972c'
         }
 
     def test_matching_archive_trio(self):
         result=stage.verify(self.src,self.pins)
         self.assertEqual(result['model_assignments'],2596)
-        self.assertEqual(result['geyser']['mappings'],2607)
-        self.assertEqual(result['geyser']['atlas_entries'],3051)
+        self.assertEqual(result['geyser']['mappings'],2734)
+        self.assertEqual(result['geyser']['atlas_entries'],3178)
         self.assertEqual(result['status'],'STATIC_ONLY')
 
     def test_source_is_not_authorized_to_publish(self):

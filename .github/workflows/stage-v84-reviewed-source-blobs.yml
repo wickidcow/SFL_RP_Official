@@ -140,7 +140,7 @@ jobs:
             --geyser-sha256 "$GEYSER_SHA256" \
             --map-sha256 "$MAP_SHA256" \
             --json v84-source-review.json
-          jq -e '.status == "STATIC_ONLY" and .model_assignments == 2596 and .geyser.mappings == 2607' \
+          jq -e '.status == "STATIC_ONLY" and .model_assignments == 2596 and .geyser.mappings == 2734 and .geyser.armor_routes_checked == 127' \
             v84-source-review.json
           sha256sum candidate/*.zip >> "$GITHUB_STEP_SUMMARY"
       - name: Refuse unexpected candidate members and premature publication references
@@ -158,6 +158,18 @@ jobs:
           if files != permitted or not all(p.is_file() and not p.is_symlink() for p in Path('candidate').iterdir()):
               raise SystemExit('Unexpected/missing candidate source artifacts')
           PY
+      - name: Set up Java for the pinned offline Geyser reader check
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Verify every mapping with the pinned native Geyser reader and comparator
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/check_v84_native_mapping.sh candidate/SlimefunLegacyRP_Geyser.zip \
+            2>&1 | tee v84-native-geyser-reader.log
+          echo 'Pinned Geyser reader/comparator PASS. This does not establish live server or Bedrock client acceptance.' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload exact archive set for the existing manual publisher (NOT a release)
         uses: actions/upload-artifact@v7
         with:
@@ -174,5 +186,6 @@ jobs:
             source-blob-receipt.json
             v84-source-review.json
             candidate-hashes.env
+            v84-native-geyser-reader.log
           retention-days: 90
           if-no-files-found: warn
